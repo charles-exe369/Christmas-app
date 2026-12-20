@@ -34,6 +34,18 @@ const SHEET_SCHEMA = {
   required: ["title", "lighting", "palette", "shots"],
 };
 
+const OUTFIT_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    top: { type: "STRING" },
+    bottom: { type: "STRING" },
+    footwear: { type: "STRING" },
+    accessories: { type: "STRING" },
+    stylingNote: { type: "STRING" },
+  },
+  required: ["top", "bottom", "footwear", "accessories", "stylingNote"],
+};
+
 async function callGemini(parts: unknown[], responseSchema: Record<string, unknown>) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
 
@@ -78,9 +90,38 @@ async function callGemini(parts: unknown[], responseSchema: Record<string, unkno
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { mode, images, shots, brief } = body;
+    const { mode, images, shots, brief, outfit } = body;
 
-    // MODE 1: Generate shoot sheet from 1 outfit photo
+    // MODE 1: Complete missing outfit slots
+    if (mode === "outfit") {
+      const top = outfit?.top?.trim() || "(empty)";
+      const bottom = outfit?.bottom?.trim() || "(empty)";
+      const footwear = outfit?.footwear?.trim() || "(empty)";
+      const accessories = outfit?.accessories?.trim() || "(empty)";
+      const vibe = outfit?.vibe || "Editorial";
+
+      const parts = [
+        {
+          text: `
+You are a sharp menswear stylist. Complete this outfit while keeping any already-filled pieces exactly as written (unless empty).
+Current slots:
+- Top / Layer: ${top}
+- Bottom: ${bottom}
+- Footwear: ${footwear}
+- Accessories: ${accessories}
+- Vibe: ${vibe}
+
+Return concise, wearable pieces for every slot (keep filled slots intact, fill only what's marked "(empty)").
+Also return stylingNote: 1 crisp sentence explaining why the proportions, texture, or color balance work together.
+          `.trim(),
+        },
+      ];
+
+      const result = await callGemini(parts, OUTFIT_SCHEMA);
+      return NextResponse.json(result);
+    }
+
+    // MODE 2: Generate shoot sheet from 1 outfit photo
     if (mode === "generate") {
       if (!images || !Array.isArray(images) || images.length === 0) {
         return NextResponse.json({ error: "No images provided" }, { status: 400 });
@@ -98,7 +139,7 @@ export async function POST(req: Request) {
 You are an editorial fashion photographer and creative director.
 Analyze this outfit photo and design a concise, minimal shoot sheet.
 Return:
-- title: 2-4 words capturing the outfit vibe (e.g., "Crimson & Obsidian")
+- title: 2-4 words capturing the outfit vibe (e.g., "Morning Study")
 - lighting: 1 crisp sentence on the best lighting/exposure for these fabrics and colors.
 - palette: exactly 4 dominant hex colors from the outfit with 1-word names.
 - shots: exactly 6 specific, high-impact shots tailored to this exact outfit's silhouette, fabrics, and accessories.
@@ -110,18 +151,18 @@ Return:
       return NextResponse.json(result);
     }
 
-    // MODE 2: Generate shoot sheet from a quick text/chip brief (no photo required)
+    // MODE 3: Generate shoot sheet from the structured outfit plan
     if (mode === "brief") {
-      const outfit = brief?.outfit?.trim();
-      if (!outfit) {
+      const outfitSummary = brief?.outfit?.trim();
+      if (!outfitSummary) {
         return NextResponse.json(
-          { error: "Describe the outfit or pieces first." },
+          { error: "Add at least one piece to your outfit first." },
           { status: 400 }
         );
       }
 
       const vibe = brief?.vibe || "Editorial";
-      const location = brief?.location || "Outdoor Shade";
+      const location = brief?.location || "Open Shade";
       const shotCount = [4, 6, 8].includes(Number(brief?.shotCount))
         ? Number(brief.shotCount)
         : 6;
@@ -130,17 +171,17 @@ Return:
         {
           text: `
 You are an editorial fashion photographer and creative director.
-Design a concise, minimal shoot sheet from this brief:
-- Outfit / Pieces: ${outfit}
+Design a concise, minimal shoot sheet from this outfit plan:
+- Outfit: ${outfitSummary}
 - Vibe: ${vibe}
 - Location / Light: ${location}
 - Shot Count: ${shotCount}
 
 Return:
-- title: 2-4 words capturing the outfit vibe (e.g., "Crimson & Obsidian")
+- title: 2-4 words capturing the outfit vibe (e.g., "Stone & Tailored")
 - lighting: 1 crisp sentence on the best lighting/exposure for this location, vibe, and fabric.
 - palette: exactly 4 cohesive hex colors matching the outfit and mood, with 1-word names.
-- shots: exactly ${shotCount} specific, high-impact shots tailored to the outfit, vibe, and location. Use short ids like "s1", "s2", etc.
+- shots: exactly ${shotCount} specific, high-impact shots tailored to the exact pieces listed (silhouette, drape, footwear, accessories). Use short ids like "s1", "s2", etc.
           `.trim(),
         },
       ];
@@ -149,7 +190,7 @@ Return:
       return NextResponse.json(result);
     }
 
-    // MODE 3: Batch-match multiple raw shoot photos against existing shot list
+    // MODE 4: Batch-match multiple raw shoot photos against existing shot list
     if (mode === "match") {
       if (!images || !Array.isArray(images) || images.length === 0) {
         return NextResponse.json({ error: "No images provided" }, { status: 400 });
@@ -207,8 +248,7 @@ Do not assign the same shotId twice—pick the strongest photo for each shot.
     return NextResponse.json({ error: "Invalid mode" }, { status: 400 });
   } catch (err: unknown) {
     console.error("Shoot AI FULL error:", err);
-    const message =
-      err instanceof Error ? err.message : JSON.stringify(err);
+    const message = err instanceof Error ? err.message : JSON.stringify(err);
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
