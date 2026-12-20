@@ -138,34 +138,43 @@ async function callGemini(parts: unknown[], responseSchema: Record<string, unkno
   return JSON.parse(text);
 }
 
+function buildTasteBlock(taste?: { aesthetic?: string; rules?: string }) {
+  const aesthetic = taste?.aesthetic?.trim() || "Editorial";
+  const rules = taste?.rules?.trim();
+  return [
+    `Aesthetic: ${aesthetic}`,
+    rules ? `Learned taste rules (always honor): ${rules}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { mode, images, shots, brief, anchor, outfit, instruction, vibe } = body;
+    const { mode, images, shots, brief, pieces, outfit, instruction, taste } = body;
+    const tasteBlock = buildTasteBlock(taste);
 
-    // MODE 1: Generate 4 distinct outfit concepts around one known anchor piece
+    // MODE 1: Generate outfit directions from 0, 1, or multiple pieces
     if (mode === "concepts") {
-      const slot = anchor?.slot || "bottom";
-      const piece = anchor?.piece?.trim();
-      if (!piece) {
-        return NextResponse.json(
-          { error: "Enter the piece you already know you are wearing." },
-          { status: 400 }
-        );
-      }
+      const knownPieces = Array.isArray(pieces)
+        ? pieces.map((p: string) => p.trim()).filter(Boolean)
+        : [];
 
-      const targetVibe = vibe || "Editorial";
+      const startingPoint =
+        knownPieces.length > 0
+          ? `Pieces the user already plans to wear (incorporate them naturally across the options): ${knownPieces.join(", ")}`
+          : "No pieces chosen yet. Invent 4 distinct, cohesive outfits from scratch.";
 
       const parts = [
         {
           text: `
-You are an editorial wardrobe director. The user has ONE locked anchor piece and wants 4 genuinely different outfit directions built around it.
-- Anchor slot: ${slot}
-- Locked piece: "${piece}" (keep this piece intact or closely faithful in every concept)
-- Overall mood: ${targetVibe}
+You are an editorial wardrobe director.
+${startingPoint}
+${tasteBlock}
 
-Return 4 distinct concepts with different silhouettes, textures, or styling registers (e.g., Tailored Evening, Daylight Drape, Street Contrast, Quiet Monochrome).
-Each concept needs: id, name (2-3 words), angleTag (1-2 words), top, bottom, footwear, accessories, stylingNote (1 crisp sentence on proportions), and palette (exactly 4 swatches with 1-word name and hex).
+Return 4 genuinely different outfit options so the user can compare and pick one.
+Each option needs: id, name (2-3 words), angleTag (short direction label), top, bottom, footwear, accessories, stylingNote (1 clear sentence), and palette (4 swatches with name + hex).
           `.trim(),
         },
       ];
@@ -174,29 +183,30 @@ Each concept needs: id, name (2-3 words), angleTag (1-2 words), top, bottom, foo
       return NextResponse.json(result);
     }
 
-    // MODE 2: Iteratively refine the active outfit based on a natural-language edit note
+    // MODE 2: Refine the selected outfit while respecting learned taste rules
     if (mode === "refine") {
       if (!outfit) {
         return NextResponse.json({ error: "No active outfit to refine." }, { status: 400 });
       }
 
-      const note = instruction?.trim() || "Sharpen proportions and color cohesion.";
+      const note = instruction?.trim() || "Refine proportions and color balance.";
 
       const parts = [
         {
           text: `
-You are an editorial wardrobe director refining an existing outfit.
+You are an editorial wardrobe director refining an outfit.
+${tasteBlock}
+
 Current outfit:
 - Name: ${outfit.name || "Active Look"}
 - Top: ${outfit.top || ""}
 - Bottom: ${outfit.bottom || ""}
 - Footwear: ${outfit.footwear || ""}
 - Accessories: ${outfit.accessories || ""}
-- Vibe: ${vibe || "Editorial"}
 
 Edit request: "${note}"
 
-Apply the requested adjustment while keeping the rest of the look cohesive. Return id, name, angleTag, top, bottom, footwear, accessories, stylingNote, and exactly 4 palette swatches (name + hex).
+Return id, name, angleTag, top, bottom, footwear, accessories, stylingNote, and 4 palette swatches (name + hex).
           `.trim(),
         },
       ];
@@ -220,13 +230,14 @@ Apply the requested adjustment while keeping the rest of the look cohesive. Retu
         },
         {
           text: `
-You are an editorial fashion photographer and creative director.
-Analyze this outfit photo and design a concise, minimal shoot sheet.
-Return:
-- title: 2-4 words capturing the outfit vibe
-- lighting: 1 crisp sentence on the best lighting/exposure for these fabrics and colors.
-- palette: exactly 4 dominant hex colors from the outfit with 1-word names.
-- shots: exactly 6 specific, high-impact shots tailored to this exact outfit's silhouette, fabrics, and accessories.
+You are an editorial fashion photographer.
+${tasteBlock}
+
+Analyze this outfit photo and return:
+- title: 2-4 words
+- lighting: 1 clear sentence on exposure and light
+- palette: 4 swatches (name + hex)
+- shots: 6 specific shots tailored to the silhouette and pieces
           `.trim(),
         },
       ];
@@ -235,7 +246,7 @@ Return:
       return NextResponse.json(result);
     }
 
-    // MODE 4: Generate shoot sheet from the selected/edited outfit
+    // MODE 4: Generate shoot sheet from the finalized outfit
     if (mode === "brief") {
       const outfitSummary = brief?.outfit?.trim();
       if (!outfitSummary) {
@@ -245,7 +256,6 @@ Return:
         );
       }
 
-      const targetVibe = brief?.vibe || "Editorial";
       const location = brief?.location || "Open Shade";
       const shotCount = [4, 6, 8].includes(Number(brief?.shotCount))
         ? Number(brief.shotCount)
@@ -254,18 +264,15 @@ Return:
       const parts = [
         {
           text: `
-You are an editorial fashion photographer and creative director.
-Design a concise, minimal shoot sheet from this finalized outfit:
-- Outfit: ${outfitSummary}
-- Vibe: ${targetVibe}
-- Location / Light: ${location}
-- Shot Count: ${shotCount}
+You are an editorial fashion photographer.
+${tasteBlock}
 
-Return:
-- title: 2-4 words capturing the outfit vibe
-- lighting: 1 crisp sentence on the best lighting/exposure for this location, vibe, and fabric.
-- palette: exactly 4 cohesive hex colors matching the outfit and mood, with 1-word names.
-- shots: exactly ${shotCount} specific, high-impact shots tailored to the exact pieces listed. Use short ids like "s1", "s2", etc.
+Design a shoot sheet from this outfit:
+- Outfit: ${outfitSummary}
+- Location / Light: ${location}
+- Shots: ${shotCount}
+
+Return title, lighting (1 clear sentence), palette (4 swatches with name + hex), and shots (id, label, angle).
           `.trim(),
         },
       ];
@@ -274,7 +281,7 @@ Return:
       return NextResponse.json(result);
     }
 
-    // MODE 5: Batch-match multiple raw shoot photos against existing shot list
+    // MODE 5: Match post-shoot captures against shot list
     if (mode === "match") {
       if (!images || !Array.isArray(images) || images.length === 0) {
         return NextResponse.json({ error: "No images provided" }, { status: 400 });
@@ -296,12 +303,10 @@ Return:
         })),
         {
           text: `
-You are matching raw photoshoot images (indexed 0 to ${images.length - 1} in the exact order provided) against this shot list:
+Match these raw photos (index 0 to ${images.length - 1}) against:
 ${shotSummary}
 
-For each photo that clearly matches a shot item, return its imageIndex, matched shotId, and a super short 3-6 word editorial note.
-If a photo doesn't match any shot cleanly, skip it.
-Do not assign the same shotId twice—pick the strongest photo for each shot.
+Return matches with imageIndex, shotId, and a short 3-6 word note. Skip weak matches; do not reuse a shotId.
           `.trim(),
         },
       ];

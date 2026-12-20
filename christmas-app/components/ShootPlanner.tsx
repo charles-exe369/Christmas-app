@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { compressImageToBase64 } from "@/lib/imageUtils";
 
 interface Swatch {
@@ -30,7 +30,7 @@ interface ShotItem {
   aiNote?: string;
 }
 
-type AnchorSlot = "bottom" | "top" | "footwear" | "accessories";
+const STORAGE_KEY = "studio_planner_taste_v1";
 
 const DEFAULT_PALETTE: Swatch[] = [
   { name: "Oat", hex: "#E7E2D8" },
@@ -47,29 +47,23 @@ const INITIAL_OUTFIT: OutfitConcept = {
   bottom: "Wide-leg double-pleated trousers",
   footwear: "Black leather loafers",
   accessories: "Silver watch, subtle rings",
-  stylingNote: "Anchor on one known piece, generate directions, then refine before locking shots.",
+  stylingNote:
+    "Start with one piece, a few pieces you want to pair, or leave it blank to explore options.",
   palette: DEFAULT_PALETTE,
 };
 
 const DEFAULT_SHOTS: ShotItem[] = [
-  { id: "n1", label: "Full Silhouette", angle: "Eye level, clean separation", done: false },
+  { id: "n1", label: "Full Silhouette", angle: "Eye level, clean background", done: false },
   { id: "n2", label: "Pleat & Drape", angle: "Low angle showing movement", done: false },
-  { id: "n3", label: "Footwear & Hem", angle: "Tight crop at break point", done: false },
-  { id: "n4", label: "Hardware Detail", angle: "Hands near pocket, soft focus", done: false },
-  { id: "n5", label: "Side Profile", angle: "Edge light along shoulder & leg", done: false },
-  { id: "n6", label: "Editorial Pause", angle: "Off-camera gaze, clean negative space", done: false },
+  { id: "n3", label: "Footwear & Hem", angle: "Crop at the trouser break", done: false },
+  { id: "n4", label: "Details", angle: "Hands near pocket, soft focus", done: false },
+  { id: "n5", label: "Side Profile", angle: "Edge light along shoulder and leg", done: false },
+  { id: "n6", label: "Editorial Pause", angle: "Off-camera gaze, clean space", done: false },
 ];
 
-const SLOT_LABELS: { key: AnchorSlot; label: string; placeholder: string }[] = [
-  { key: "bottom", label: "Trousers / Bottom", placeholder: "e.g. Black wide-leg pleated trousers" },
-  { key: "top", label: "Top / Layer", placeholder: "e.g. Cropped Senator or overshirt" },
-  { key: "footwear", label: "Footwear", placeholder: "e.g. Loafers or low skate shoes" },
-  { key: "accessories", label: "Accessories", placeholder: "e.g. Silver watch, tinted frames" },
-];
-
-const VIBE_OPTIONS = ["Editorial", "Quiet Luxury", "Daylight", "Minimal", "Studio"];
-const LOCATION_OPTIONS = ["Open Shade", "Morning Light", "Soft Indoors", "Dusk"];
-const COUNT_OPTIONS = [4, 6, 8];
+const AESTHETICS = ["Editorial", "Simple Minimal", "Relaxed Tailored", "Street Quiet"];
+const LOCATIONS = ["Open Shade", "Morning Light", "Soft Indoors", "Dusk"];
+const SHOT_COUNTS = [4, 6, 8];
 
 function hexToRgb(hex: string) {
   const clean = hex.replace("#", "").trim();
@@ -125,9 +119,9 @@ function buildOutfitTheme(palette: Swatch[]) {
   const accent = scored[0]?.hex || fallback;
   const accentText = getLuminance(accent) > 0.52 ? "#18181B" : "#FFFFFF";
   const { r, g, b } = hexToRgb(accent);
-  const canvas = `rgb(${Math.round(246 * 0.93 + r * 0.07)}, ${Math.round(
-    244 * 0.93 + g * 0.07
-  )}, ${Math.round(239 * 0.93 + b * 0.07)})`;
+  const canvas = `rgb(${Math.round(246 * 0.94 + r * 0.06)}, ${Math.round(
+    244 * 0.94 + g * 0.06
+  )}, ${Math.round(239 * 0.94 + b * 0.06)})`;
   return {
     accent,
     accentText,
@@ -138,15 +132,19 @@ function buildOutfitTheme(palette: Swatch[]) {
 }
 
 export function ShootPlanner() {
-  // Anchor & Outfit Exploration state (50% of the app)
-  const [anchorSlot, setAnchorSlot] = useState<AnchorSlot>("bottom");
-  const [anchorPiece, setAnchorPiece] = useState("");
-  const [vibe, setVibe] = useState("Editorial");
+  // Teachable aesthetic & taste memory
+  const [aesthetic, setAesthetic] = useState("Editorial");
+  const [tasteRules, setTasteRules] = useState(
+    "Keep silhouettes clean, avoid loud logos, favor natural textures."
+  );
+
+  // Multi-piece outfit exploration
+  const [piecesInput, setPiecesInput] = useState("");
   const [concepts, setConcepts] = useState<OutfitConcept[]>([]);
   const [activeOutfit, setActiveOutfit] = useState<OutfitConcept>(INITIAL_OUTFIT);
   const [refineNote, setRefineNote] = useState("");
 
-  // Shoot & Contact Sheet state (50% of the app)
+  // Shoot planner
   const [title, setTitle] = useState("Pleated Baseline");
   const [lighting, setLighting] = useState(
     "Open shade or diffused side light. Keep highlights clean and shadows soft."
@@ -157,7 +155,7 @@ export function ShootPlanner() {
   const [newShotLabel, setNewShotLabel] = useState("");
   const [newShotAngle, setNewShotAngle] = useState("");
 
-  // Async & status state
+  // Status
   const [loadingMode, setLoadingMode] = useState<
     "concepts" | "refine" | "shoot" | "photo" | "match" | null
   >(null);
@@ -166,6 +164,29 @@ export function ShootPlanner() {
 
   const outfitInputRef = useRef<HTMLInputElement>(null);
   const batchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (saved.aesthetic) setAesthetic(saved.aesthetic);
+      if (typeof saved.tasteRules === "string") setTasteRules(saved.tasteRules);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ aesthetic, tasteRules })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [aesthetic, tasteRules]);
 
   const doneCount = shots.filter((s) => s.done).length;
   const progress = Math.round((doneCount / (shots.length || 1)) * 100);
@@ -176,41 +197,20 @@ export function ShootPlanner() {
     setIsError(error);
   };
 
-  const applyShootSheet = (data: {
-    title?: string;
-    lighting?: string;
-    palette?: Swatch[];
-    shots?: { id: string; label: string; angle: string }[];
-  }) => {
-    if (data.title) setTitle(data.title);
-    if (data.lighting) setLighting(data.lighting);
-    if (Array.isArray(data.palette) && data.palette.length > 0) {
-      setActiveOutfit((prev) => ({ ...prev, palette: data.palette!.slice(0, 4) }));
-    }
-    if (Array.isArray(data.shots) && data.shots.length > 0) {
-      setShots((prev) => {
-        const locked = prev.filter((s) => s.locked);
-        const generated = data.shots!.map((s, i) => ({
-          id: s.id || `gen-${i}`,
-          label: s.label,
-          angle: s.angle,
-          done: false,
-        }));
-        return [...locked, ...generated];
-      });
-    }
-  };
+  const parsePieces = () =>
+    piecesInput
+      .split(/[,\n]/)
+      .map((p) => p.trim())
+      .filter(Boolean);
 
-  // 1. Generate multiple outfit options around one known piece
-  const handleGenerateConcepts = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!anchorPiece.trim()) {
-      setNotice("Enter the piece you already know you're wearing.", true);
-      return;
-    }
-
+  const handleGenerateConcepts = async (surpriseMe = false) => {
+    const pieces = surpriseMe ? [] : parsePieces();
     setLoadingMode("concepts");
-    setNotice("Generating distinct outfit directions around your anchor...");
+    setNotice(
+      pieces.length > 0
+        ? `Styling ${pieces.length} piece${pieces.length > 1 ? "s" : ""} into directions...`
+        : "Generating full outfit options..."
+    );
 
     try {
       const res = await fetch("/api/shoot-ai", {
@@ -218,8 +218,8 @@ export function ShootPlanner() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "concepts",
-          anchor: { slot: anchorSlot, piece: anchorPiece.trim() },
-          vibe,
+          pieces,
+          taste: { aesthetic, rules: tasteRules },
         }),
       });
       if (!res.ok) {
@@ -235,21 +235,22 @@ export function ShootPlanner() {
         setActiveOutfit(nextConcepts[0]);
         setTitle(nextConcepts[0].name);
       }
-      setNotice(`Generated ${nextConcepts.length} outfit directions. Pick one to edit.`);
+      setNotice("Pick an outfit below to edit or lock into your shoot.");
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Could not generate outfits.", true);
+      setNotice(
+        err instanceof Error ? err.message : "Could not generate outfits.",
+        true
+      );
     } finally {
       setLoadingMode(null);
     }
   };
 
-  // 2. Refine the currently selected outfit iteratively
   const handleRefineOutfit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!refineNote.trim()) return;
-
     setLoadingMode("refine");
-    setNotice("Refining the active look...");
+    setNotice("Refining the active outfit...");
 
     try {
       const res = await fetch("/api/shoot-ai", {
@@ -259,7 +260,7 @@ export function ShootPlanner() {
           mode: "refine",
           outfit: activeOutfit,
           instruction: refineNote.trim(),
-          vibe,
+          taste: { aesthetic, rules: tasteRules },
         }),
       });
       if (!res.ok) {
@@ -275,15 +276,17 @@ export function ShootPlanner() {
           : [updated, ...prev]
       );
       setRefineNote("");
-      setNotice("Look updated. Keep editing or lock it into the shoot.");
+      setNotice("Outfit updated.");
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Could not refine outfit.", true);
+      setNotice(
+        err instanceof Error ? err.message : "Could not refine outfit.",
+        true
+      );
     } finally {
       setLoadingMode(null);
     }
   };
 
-  // 3. Turn the active outfit into a shoot plan
   const handleBuildShootFromOutfit = async () => {
     const summary = [
       activeOutfit.top && `Top: ${activeOutfit.top}`,
@@ -300,7 +303,7 @@ export function ShootPlanner() {
     }
 
     setLoadingMode("shoot");
-    setNotice("Building lighting note and shot sequence from your active look...");
+    setNotice("Updating shot list and lighting...");
 
     try {
       const res = await fetch("/api/shoot-ai", {
@@ -308,7 +311,8 @@ export function ShootPlanner() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "brief",
-          brief: { outfit: summary, vibe, location, shotCount },
+          brief: { outfit: summary, location, shotCount },
+          taste: { aesthetic, rules: tasteRules },
         }),
       });
       if (!res.ok) {
@@ -316,19 +320,39 @@ export function ShootPlanner() {
         throw new Error(errData.error || `HTTP ${res.status}`);
       }
       const data = await res.json();
-      applyShootSheet({
-        ...data,
-        palette: activeOutfit.palette?.length ? activeOutfit.palette : data.palette,
-      });
-      setNotice("Shoot sequence synced to your active look.");
+      if (data.title) setTitle(data.title);
+      if (data.lighting) setLighting(data.lighting);
+      if (Array.isArray(data.palette) && data.palette.length > 0) {
+        setActiveOutfit((prev) => ({
+          ...prev,
+          palette: data.palette.slice(0, 4),
+        }));
+      }
+      if (Array.isArray(data.shots) && data.shots.length > 0) {
+        setShots((prev) => {
+          const locked = prev.filter((s) => s.locked);
+          const generated = data.shots.map(
+            (s: { id: string; label: string; angle: string }, i: number) => ({
+              id: s.id || `gen-${i}`,
+              label: s.label,
+              angle: s.angle,
+              done: false,
+            })
+          );
+          return [...locked, ...generated];
+        });
+      }
+      setNotice("Shoot plan synced to your active outfit.");
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Could not build shoot plan.", true);
+      setNotice(
+        err instanceof Error ? err.message : "Could not build shoot plan.",
+        true
+      );
     } finally {
       setLoadingMode(null);
     }
   };
 
-  // 4. Optional photo import for shoot sheet
   const handleOutfitUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -342,6 +366,7 @@ export function ShootPlanner() {
         body: JSON.stringify({
           mode: "generate",
           images: [{ base64: compressed.base64, mimeType: compressed.mimeType }],
+          taste: { aesthetic, rules: tasteRules },
         }),
       });
       if (!res.ok) {
@@ -349,22 +374,45 @@ export function ShootPlanner() {
         throw new Error(errData.error || `HTTP ${res.status}`);
       }
       const data = await res.json();
-      applyShootSheet(data);
-      setNotice("Shoot plan imported from reference photo.");
+      if (data.title) setTitle(data.title);
+      if (data.lighting) setLighting(data.lighting);
+      if (Array.isArray(data.palette) && data.palette.length > 0) {
+        setActiveOutfit((prev) => ({
+          ...prev,
+          palette: data.palette.slice(0, 4),
+        }));
+      }
+      if (Array.isArray(data.shots) && data.shots.length > 0) {
+        setShots((prev) => {
+          const locked = prev.filter((s) => s.locked);
+          const generated = data.shots.map(
+            (s: { id: string; label: string; angle: string }, i: number) => ({
+              id: s.id || `gen-${i}`,
+              label: s.label,
+              angle: s.angle,
+              done: false,
+            })
+          );
+          return [...locked, ...generated];
+        });
+      }
+      setNotice("Shoot plan imported from photo.");
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Could not read photo.", true);
+      setNotice(
+        err instanceof Error ? err.message : "Could not read photo.",
+        true
+      );
     } finally {
       setLoadingMode(null);
       e.target.value = "";
     }
   };
 
-  // 5. Post-shoot batch match
   const handleBatchMatch = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []).slice(0, 12);
     if (!files.length) return;
     setLoadingMode("match");
-    setNotice(`Matching ${files.length} captures against your shot list...`);
+    setNotice(`Matching ${files.length} photos...`);
     try {
       const compressedList = await Promise.all(
         files.map((f) => compressImageToBase64(f))
@@ -404,15 +452,14 @@ export function ShootPlanner() {
       );
       setNotice(`Matched ${matches.length} frame${matches.length === 1 ? "" : "s"}.`);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Batch match failed.", true);
+      setNotice(
+        err instanceof Error ? err.message : "Batch match failed.",
+        true
+      );
     } finally {
       setLoadingMode(null);
       e.target.value = "";
     }
-  };
-
-  const updateActiveSlot = (slot: AnchorSlot, value: string) => {
-    setActiveOutfit((prev) => ({ ...prev, [slot]: value }));
   };
 
   const addCustomShot = (e: React.FormEvent) => {
@@ -423,7 +470,7 @@ export function ShootPlanner() {
       {
         id: `custom-${Date.now()}`,
         label: newShotLabel.trim(),
-        angle: newShotAngle.trim() || "Custom framing note",
+        angle: newShotAngle.trim() || "Custom framing",
         done: false,
       },
     ]);
@@ -433,7 +480,7 @@ export function ShootPlanner() {
 
   return (
     <div
-      className="min-h-dvh text-[#18181B] transition-colors duration-500"
+      className="min-h-dvh text-base text-[#18181B] transition-colors duration-500"
       style={{ backgroundColor: theme.canvas }}
     >
       <input
@@ -452,38 +499,34 @@ export function ShootPlanner() {
         className="hidden"
       />
 
-      <div className="mx-auto max-w-7xl px-6 py-9 lg:px-10">
-        {/* Top Bar */}
-        <header className="flex flex-col gap-4 border-b border-black/10 pb-6 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-xs tracking-[0.18em] text-[#6B6B6F] uppercase">
-              Editorial Studio · Outfit &amp; Shoot
-            </p>
+      <div className="mx-auto max-w-7xl px-6 py-10 lg:px-10">
+        {/* Clean Header */}
+        <header className="flex flex-col gap-4 border-b border-black/10 pb-7 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0 flex-1">
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               aria-label="Shoot title"
-              className="mt-1 w-full bg-transparent font-serif text-3xl text-[#18181B] focus:outline-none sm:text-4xl"
+              className="w-full bg-transparent font-serif text-3xl text-[#18181B] focus:outline-none sm:text-4xl"
             />
+            <p className="mt-1 text-sm text-[#52525B]">
+              {aesthetic} · {doneCount} of {shots.length} frames ready
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-sm text-[#52525B]">
-            <div className="flex items-center gap-1.5">
-              {activeOutfit.palette.map((c, idx) => (
+          <div className="flex items-center gap-4">
+            <div className="flex gap-1.5">
+              {activeOutfit.palette.slice(0, 4).map((c, idx) => (
                 <span
                   key={`${c.hex}-${idx}`}
-                  title={`${c.name} ${c.hex}`}
-                  className="h-5 w-5 rounded-full border border-black/15"
+                  title={c.name}
+                  className="h-6 w-6 rounded-md border border-black/15"
                   style={{ backgroundColor: c.hex }}
                 />
               ))}
             </div>
-            <span>
-              <strong className="font-medium text-[#18181B]">{doneCount}</strong>/
-              {shots.length} frames
-            </span>
-            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-black/10">
+            <div className="h-2 w-28 overflow-hidden rounded-full bg-black/10">
               <div
                 className="h-full rounded-full transition-all duration-300"
                 style={{ width: `${progress}%`, backgroundColor: theme.accent }}
@@ -494,7 +537,7 @@ export function ShootPlanner() {
 
         {statusMsg && (
           <p
-            className={`mt-4 text-xs ${
+            className={`mt-5 text-sm ${
               isError ? "text-[#9A5B47]" : "text-[#52525B]"
             }`}
           >
@@ -502,28 +545,43 @@ export function ShootPlanner() {
           </p>
         )}
 
-        {/* True 50/50 Split Workspace */}
-        <div className="mt-7 grid gap-8 xl:grid-cols-2 xl:items-start">
-          {/* HALF 1: OUTFIT STUDIO */}
-          <section className="space-y-5 rounded-3xl border border-black/10 bg-white/95 p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03)] lg:p-7">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* 50/50 Studio */}
+        <div className="mt-8 grid gap-8 xl:grid-cols-2 xl:items-start">
+          {/* LEFT 50%: OUTFIT PLANNER */}
+          <section className="space-y-6 rounded-3xl border border-black/10 bg-white/95 p-7">
+            <div>
+              <h2 className="font-serif text-2xl text-[#18181B]">
+                Outfit Planner
+              </h2>
+              <p className="mt-1 text-sm text-[#52525B]">
+                Enter one piece, a few pieces you want to pair, or leave it blank.
+              </p>
+            </div>
+
+            {/* Pieces Input + Aesthetic */}
+            <div className="space-y-4 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
               <div>
-                <p className="text-[11px] tracking-[0.16em] text-[#6B6B6F] uppercase">
-                  01 · Wardrobe Exploration
-                </p>
-                <h2 className="mt-0.5 font-serif text-2xl text-[#18181B]">
-                  Outfit Studio
-                </h2>
+                <label className="block text-sm font-medium text-[#27272A]">
+                  Pieces you already have in mind
+                </label>
+                <textarea
+                  rows={2}
+                  value={piecesInput}
+                  onChange={(e) => setPiecesInput(e.target.value)}
+                  placeholder="e.g. Black pleated trousers, cropped overshirt"
+                  className="mt-2 w-full resize-none rounded-xl border border-[#E5E0D8] bg-white px-4 py-3 text-sm text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#4A5D52] focus:outline-none"
+                />
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {VIBE_OPTIONS.map((opt) => (
+
+              <div className="flex flex-wrap gap-2">
+                {AESTHETICS.map((item) => (
                   <button
-                    key={opt}
+                    key={item}
                     type="button"
-                    onClick={() => setVibe(opt)}
-                    className="cursor-pointer rounded-full border border-[#E5E0D8] bg-[#FAF9F6] px-2.5 py-1 text-xs text-[#52525B] transition"
+                    onClick={() => setAesthetic(item)}
+                    className="cursor-pointer rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2 text-sm text-[#3F3F46] transition"
                     style={
-                      vibe === opt
+                      aesthetic === item
                         ? {
                             backgroundColor: theme.accent,
                             borderColor: theme.accent,
@@ -532,70 +590,53 @@ export function ShootPlanner() {
                         : undefined
                     }
                   >
-                    {opt}
+                    {item}
                   </button>
                 ))}
               </div>
-            </div>
 
-            {/* Anchor Prompt */}
-            <form
-              onSubmit={handleGenerateConcepts}
-              className="space-y-3 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#3F3F46]">
-                  Start from one piece you know
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  {SLOT_LABELS.map((slot) => (
-                    <button
-                      key={slot.key}
-                      type="button"
-                      onClick={() => setAnchorSlot(slot.key)}
-                      className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] transition ${
-                        anchorSlot === slot.key
-                          ? "bg-[#18181B] text-white"
-                          : "bg-white text-[#6B6B6F] hover:text-[#18181B]"
-                      }`}
-                    >
-                      {slot.label.split(" ")[0]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
+              <div>
+                <label className="block text-sm font-medium text-[#27272A]">
+                  Saved taste notes
+                </label>
                 <input
                   type="text"
-                  value={anchorPiece}
-                  onChange={(e) => setAnchorPiece(e.target.value)}
-                  placeholder={
-                    SLOT_LABELS.find((s) => s.key === anchorSlot)?.placeholder
-                  }
-                  className="flex-1 rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2.5 text-sm text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#4A5D52] focus:outline-none"
+                  value={tasteRules}
+                  onChange={(e) => setTasteRules(e.target.value)}
+                  placeholder="Teach it what you like or avoid"
+                  className="mt-2 w-full rounded-xl border border-[#E5E0D8] bg-white px-4 py-2.5 text-sm text-[#18181B] focus:border-[#4A5D52] focus:outline-none"
                 />
+              </div>
+
+              <div className="flex flex-col gap-2.5 sm:flex-row">
                 <button
-                  type="submit"
+                  type="button"
                   disabled={loadingMode !== null}
-                  className="cursor-pointer rounded-xl bg-[#18181B] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#27272A] disabled:opacity-40"
+                  onClick={() => handleGenerateConcepts(false)}
+                  className="flex-1 cursor-pointer rounded-xl bg-[#18181B] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#27272A] disabled:opacity-40"
                 >
-                  {loadingMode === "concepts"
-                    ? "Generating..."
-                    : "Generate directions"}
+                  {loadingMode === "concepts" ? "Generating..." : "Style my pieces"}
+                </button>
+                <button
+                  type="button"
+                  disabled={loadingMode !== null}
+                  onClick={() => handleGenerateConcepts(true)}
+                  className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-4 py-3 text-sm font-medium text-[#18181B] transition hover:bg-[#EFECE6] disabled:opacity-40"
+                >
+                  Surprise me
                 </button>
               </div>
-            </form>
+            </div>
 
-            {/* Generated Concept Cards */}
+            {/* Generated Options */}
             {concepts.length > 0 && (
-              <div className="space-y-2.5">
-                <p className="text-xs text-[#6B6B6F]">
-                  Pick a direction to load and edit:
-                </p>
-                <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-3">
+                <h3 className="text-sm font-medium text-[#3F3F46]">
+                  Generated options
+                </h3>
+                <div className="grid gap-3.5 sm:grid-cols-2">
                   {concepts.map((concept) => {
-                    const isSelected = activeOutfit.id === concept.id;
+                    const selected = activeOutfit.id === concept.id;
                     return (
                       <button
                         key={concept.id}
@@ -604,9 +645,9 @@ export function ShootPlanner() {
                           setActiveOutfit(concept);
                           setTitle(concept.name);
                         }}
-                        className="cursor-pointer rounded-2xl border p-3.5 text-left transition"
+                        className="cursor-pointer rounded-2xl border p-4 text-left transition"
                         style={
-                          isSelected
+                          selected
                             ? {
                                 backgroundColor: theme.surfaceTint,
                                 borderColor: theme.accent,
@@ -617,26 +658,15 @@ export function ShootPlanner() {
                               }
                         }
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-medium text-[#18181B]">
-                            {concept.name}
-                          </span>
-                          <span className="rounded-full bg-[#F3F0EA] px-2 py-0.5 text-[10px] text-[#52525B]">
-                            {concept.angleTag}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 line-clamp-2 text-xs text-[#52525B]">
+                        <p className="text-base font-medium text-[#18181B]">
+                          {concept.name}
+                        </p>
+                        <p className="mt-1 text-sm text-[#52525B]">
                           {concept.top} · {concept.bottom}
                         </p>
-                        <div className="mt-2.5 flex gap-1">
-                          {concept.palette?.slice(0, 4).map((sw, idx) => (
-                            <span
-                              key={`${sw.hex}-${idx}`}
-                              className="h-2.5 flex-1 rounded-full border border-black/10"
-                              style={{ backgroundColor: sw.hex }}
-                            />
-                          ))}
-                        </div>
+                        <p className="mt-1 text-sm text-[#71717A]">
+                          {concept.footwear}
+                        </p>
                       </button>
                     );
                   })}
@@ -644,140 +674,150 @@ export function ShootPlanner() {
               </div>
             )}
 
-            {/* Active Look Editor */}
-            <div className="space-y-3 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[#18181B]">
-                  Active Look: {activeOutfit.name}
-                </span>
+            {/* Active Outfit Editor */}
+            <div className="space-y-4 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="text-base font-medium text-[#18181B]">
+                  {activeOutfit.name}
+                </h3>
                 <button
                   type="button"
                   disabled={loadingMode !== null}
                   onClick={handleBuildShootFromOutfit}
-                  className="cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-medium transition hover:opacity-90 disabled:opacity-40"
+                  className="cursor-pointer rounded-xl px-4 py-2.5 text-sm font-medium transition hover:opacity-90 disabled:opacity-40"
                   style={{
                     backgroundColor: theme.accent,
                     color: theme.accentText,
                   }}
                 >
-                  {loadingMode === "shoot"
-                    ? "Syncing..."
-                    : "Lock into shoot plan ->"}
+                  {loadingMode === "shoot" ? "Syncing..." : "Lock into shoot"}
                 </button>
               </div>
 
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                {SLOT_LABELS.map((slot) => (
-                  <div key={slot.key}>
-                    <label className="block text-[11px] text-[#6B6B6F]">
-                      {slot.label}
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(
+                  [
+                    ["top", "Top / Layer"],
+                    ["bottom", "Bottom"],
+                    ["footwear", "Footwear"],
+                    ["accessories", "Accessories"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <div key={key}>
+                    <label className="block text-sm text-[#52525B]">
+                      {label}
                     </label>
                     <input
                       type="text"
-                      value={activeOutfit[slot.key]}
-                      onChange={(e) => updateActiveSlot(slot.key, e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-[#E5E0D8] bg-white px-3 py-2 text-xs text-[#18181B] focus:border-[#4A5D52] focus:outline-none"
+                      value={activeOutfit[key]}
+                      onChange={(e) =>
+                        setActiveOutfit((prev) => ({
+                          ...prev,
+                          [key]: e.target.value,
+                        }))
+                      }
+                      className="mt-1.5 w-full rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#4A5D52] focus:outline-none"
                     />
                   </div>
                 ))}
               </div>
 
-              <p className="text-xs leading-relaxed text-[#52525B]">
+              <p className="text-sm leading-relaxed text-[#52525B]">
                 {activeOutfit.stylingNote}
               </p>
 
-              {/* Iterative Edit Bar */}
-              <form onSubmit={handleRefineOutfit} className="flex gap-2 pt-1">
+              <form onSubmit={handleRefineOutfit} className="flex gap-2.5">
                 <input
                   type="text"
                   value={refineNote}
                   onChange={(e) => setRefineNote(e.target.value)}
-                  placeholder="Edit further (e.g. swap loafers for Vans, make it warmer)"
-                  className="flex-1 rounded-xl border border-[#E5E0D8] bg-white px-3 py-2 text-xs text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#4A5D52] focus:outline-none"
+                  placeholder="Ask for a tweak (e.g. swap loafers for boots)"
+                  className="flex-1 rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2.5 text-sm text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#4A5D52] focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={loadingMode !== null}
-                  className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-3.5 py-2 text-xs font-medium text-[#18181B] transition hover:bg-[#EFECE6] disabled:opacity-40"
+                  className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-4 py-2.5 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6] disabled:opacity-40"
                 >
-                  {loadingMode === "refine" ? "Refining..." : "Refine"}
+                  {loadingMode === "refine" ? "Updating..." : "Refine"}
                 </button>
               </form>
             </div>
           </section>
 
-          {/* HALF 2: SHOOT & CONTACT SHEET */}
-          <section className="space-y-5 rounded-3xl border border-black/10 bg-white/95 p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03)] lg:p-7">
+          {/* RIGHT 50%: SHOOT PLANNER */}
+          <section className="space-y-6 rounded-3xl border border-black/10 bg-white/95 p-7">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-[11px] tracking-[0.16em] text-[#6B6B6F] uppercase">
-                  02 · Production &amp; Culling
-                </p>
-                <h2 className="mt-0.5 font-serif text-2xl text-[#18181B]">
+                <h2 className="font-serif text-2xl text-[#18181B]">
                   Shoot Sequence
                 </h2>
+                <p className="mt-1 text-sm text-[#52525B]">
+                  Tap a frame to mark it captured, or pin ones you want to keep.
+                </p>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2.5">
                 <button
                   type="button"
                   disabled={loadingMode !== null}
                   onClick={() => outfitInputRef.current?.click()}
-                  className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-[#18181B] transition hover:bg-[#EFECE6] disabled:opacity-40"
+                  className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-[#FAF9F6] px-4 py-2.5 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6] disabled:opacity-40"
                 >
-                  {loadingMode === "photo" ? "Reading..." : "Import fit photo"}
+                  {loadingMode === "photo" ? "Reading..." : "Import photo"}
                 </button>
                 <button
                   type="button"
                   disabled={loadingMode !== null}
                   onClick={() => batchInputRef.current?.click()}
-                  className="cursor-pointer rounded-xl bg-[#18181B] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-[#27272A] disabled:opacity-40"
+                  className="cursor-pointer rounded-xl bg-[#18181B] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#27272A] disabled:opacity-40"
                 >
-                  {loadingMode === "match" ? "Scanning..." : "Match shoot photos"}
+                  {loadingMode === "match" ? "Scanning..." : "Match photos"}
                 </button>
               </div>
             </div>
 
-            {/* Lighting & Environment Strip */}
-            <div className="grid gap-3 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-4 sm:grid-cols-[1fr_auto] sm:items-center">
+            {/* Lighting & Count */}
+            <div className="space-y-3 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
               <div>
-                <label className="block text-[11px] text-[#6B6B6F]">
+                <label className="block text-sm font-medium text-[#27272A]">
                   Lighting direction
                 </label>
                 <input
                   type="text"
                   value={lighting}
                   onChange={(e) => setLighting(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#E5E0D8] bg-white px-3 py-2 text-xs text-[#27272A] focus:border-[#4A5D52] focus:outline-none"
+                  className="mt-2 w-full rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2.5 text-sm text-[#27272A] focus:border-[#4A5D52] focus:outline-none"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 sm:flex-col sm:items-end">
-                <div className="flex gap-1">
-                  {LOCATION_OPTIONS.map((loc) => (
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-2">
+                  {LOCATIONS.map((loc) => (
                     <button
                       key={loc}
                       type="button"
                       onClick={() => setLocation(loc)}
-                      className={`cursor-pointer rounded-full px-2.5 py-1 text-[10px] transition ${
+                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-sm transition ${
                         location === loc
-                          ? "bg-[#18181B] text-white"
-                          : "bg-white text-[#6B6B6F]"
+                          ? "border-[#18181B] bg-[#18181B] text-white"
+                          : "border-[#E5E0D8] bg-white text-[#52525B]"
                       }`}
                     >
                       {loc}
                     </button>
                   ))}
                 </div>
-                <div className="flex items-center gap-1">
-                  <span className="text-[10px] text-[#6B6B6F]">Frames:</span>
-                  {COUNT_OPTIONS.map((n) => (
+
+                <div className="flex items-center gap-1.5">
+                  {SHOT_COUNTS.map((n) => (
                     <button
                       key={n}
                       type="button"
                       onClick={() => setShotCount(n)}
-                      className={`h-6 w-6 cursor-pointer rounded-md text-[10px] ${
+                      className={`h-9 w-10 cursor-pointer rounded-xl border text-sm ${
                         shotCount === n
-                          ? "bg-[#18181B] text-white"
-                          : "bg-white text-[#6B6B6F]"
+                          ? "border-[#18181B] bg-[#18181B] text-white"
+                          : "border-[#E5E0D8] bg-white text-[#52525B]"
                       }`}
                     >
                       {n}
@@ -788,11 +828,11 @@ export function ShootPlanner() {
             </div>
 
             {/* Shot Cards */}
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2">
               {shots.map((shot, i) => (
                 <article
                   key={shot.id}
-                  className="rounded-2xl border border-black/10 bg-white p-3.5 transition"
+                  className="rounded-2xl border border-black/10 bg-white p-4 transition"
                   style={
                     shot.done
                       ? {
@@ -802,7 +842,7 @@ export function ShootPlanner() {
                       : undefined
                   }
                 >
-                  <div className="flex items-start gap-3">
+                  <div className="flex items-start gap-3.5">
                     <button
                       type="button"
                       onClick={() =>
@@ -812,7 +852,7 @@ export function ShootPlanner() {
                           )
                         )
                       }
-                      className="h-14 w-14 shrink-0 cursor-pointer overflow-hidden rounded-xl border border-black/10 bg-[#FAF9F6] text-xs text-[#8A8A8E]"
+                      className="h-16 w-16 shrink-0 cursor-pointer overflow-hidden rounded-xl border border-black/10 bg-[#FAF9F6] text-sm text-[#71717A]"
                     >
                       {shot.thumbnail ? (
                         <img
@@ -824,21 +864,18 @@ export function ShootPlanner() {
                         `0${i + 1}`
                       )}
                     </button>
+
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="truncate text-sm font-medium text-[#18181B]">
-                          {shot.label}
-                        </p>
-                        <span className="rounded-full bg-[#F3F0EA] px-2 py-0.5 text-[10px] text-[#52525B]">
-                          {shot.done ? "Captured" : "Planned"}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-[#6B6B6F]">
+                      <p className="text-base font-medium text-[#18181B]">
+                        {shot.label}
+                      </p>
+                      <p className="mt-1 text-sm leading-snug text-[#52525B]">
                         {shot.aiNote || shot.angle}
                       </p>
                     </div>
                   </div>
-                  <div className="mt-3 flex items-center justify-between border-t border-black/5 pt-2.5 text-[11px] text-[#71717A]">
+
+                  <div className="mt-4 flex items-center justify-between border-t border-black/5 pt-3 text-sm text-[#52525B]">
                     <button
                       type="button"
                       onClick={() =>
@@ -866,25 +903,28 @@ export function ShootPlanner() {
               ))}
             </div>
 
-            {/* Add Frame */}
-            <form onSubmit={addCustomShot} className="flex flex-col gap-2 sm:flex-row">
+            {/* Add Custom Frame */}
+            <form
+              onSubmit={addCustomShot}
+              className="flex flex-col gap-2.5 sm:flex-row"
+            >
               <input
                 type="text"
                 value={newShotLabel}
                 onChange={(e) => setNewShotLabel(e.target.value)}
                 placeholder="Add custom frame"
-                className="flex-1 rounded-xl border border-[#E5E0D8] bg-[#FAF9F6] px-3 py-2 text-xs text-[#18181B] focus:bg-white focus:outline-none"
+                className="flex-1 rounded-xl border border-[#E5E0D8] bg-[#FAF9F6] px-3.5 py-2.5 text-sm text-[#18181B] focus:bg-white focus:outline-none"
               />
               <input
                 type="text"
                 value={newShotAngle}
                 onChange={(e) => setNewShotAngle(e.target.value)}
-                placeholder="Angle note"
-                className="rounded-xl border border-[#E5E0D8] bg-[#FAF9F6] px-3 py-2 text-xs text-[#18181B] focus:bg-white focus:outline-none sm:w-40"
+                placeholder="Framing note"
+                className="rounded-xl border border-[#E5E0D8] bg-[#FAF9F6] px-3.5 py-2.5 text-sm text-[#18181B] focus:bg-white focus:outline-none sm:w-44"
               />
               <button
                 type="submit"
-                className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-4 py-2 text-xs font-medium text-[#18181B] hover:bg-[#EFECE6]"
+                className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-4 py-2.5 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6]"
               >
                 Add
               </button>
