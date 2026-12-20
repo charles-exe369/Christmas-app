@@ -39,6 +39,9 @@ interface ShotItem {
   aiNote?: string;
 }
 
+type OutfitStage = "setup" | "options" | "board";
+type ShootStage = "frames" | "review";
+
 const STORAGE_KEY = "studio_planner_taste_v2";
 
 const DEFAULT_PALETTE: Swatch[] = [
@@ -176,6 +179,10 @@ function buildOutfitTheme(palette: Swatch[]) {
 }
 
 export function ShootPlanner() {
+  // Focused stage controls (nothing stacks all at once)
+  const [outfitStage, setOutfitStage] = useState<OutfitStage>("setup");
+  const [shootStage, setShootStage] = useState<ShootStage>("frames");
+
   // Teachable taste memory
   const [aesthetic, setAesthetic] = useState("Editorial");
   const [tasteRules, setTasteRules] = useState(
@@ -256,8 +263,8 @@ export function ShootPlanner() {
     setLoadingMode("concepts");
     setNotice(
       pieces.length > 0
-        ? `Styling ${pieces.length} piece${pieces.length > 1 ? "s" : ""} into directions...`
-        : "Generating full base + styling directions..."
+        ? `Styling ${pieces.length} piece${pieces.length > 1 ? "s" : ""} into options...`
+        : "Generating full base + styling options..."
     );
 
     try {
@@ -285,7 +292,8 @@ export function ShootPlanner() {
         setActiveOutfit(nextConcepts[0]);
         setTitle(nextConcepts[0].name);
       }
-      setNotice("Pick a look to load into the flat-lay board.");
+      setOutfitStage("options");
+      setNotice("Choose a styling option to open its flat-lay board.");
     } catch (err) {
       setNotice(
         err instanceof Error ? err.message : "Could not generate outfits.",
@@ -294,6 +302,13 @@ export function ShootPlanner() {
     } finally {
       setLoadingMode(null);
     }
+  };
+
+  const handleSelectOption = (concept: OutfitConcept) => {
+    setActiveOutfit(concept);
+    setTitle(concept.name);
+    setOutfitStage("board");
+    setNotice(`Loaded ${concept.name} into the flat-lay board.`);
   };
 
   const handleRefineOutfit = async (e: React.FormEvent) => {
@@ -401,6 +416,7 @@ export function ShootPlanner() {
           return [...locked, ...generated];
         });
       }
+      setShootStage("frames");
       setNotice("Shoot plan locked to your flat-lay look.");
     } catch (err) {
       setNotice(
@@ -455,6 +471,7 @@ export function ShootPlanner() {
           return [...locked, ...generated];
         });
       }
+      setShootStage("frames");
       setNotice("Shoot plan imported from photo.");
     } catch (err) {
       setNotice(
@@ -509,6 +526,7 @@ export function ShootPlanner() {
           };
         })
       );
+      setShootStage("review");
       setNotice(`Matched ${matches.length} frame${matches.length === 1 ? "" : "s"}.`);
     } catch (err) {
       setNotice(
@@ -611,96 +629,142 @@ export function ShootPlanner() {
           </p>
         )}
 
-        {/* 50/50 Studio */}
+        {/* 50/50 Studio with Stage Switching */}
         <div className="mt-8 grid gap-8 xl:grid-cols-2 xl:items-start">
-          {/* LEFT 50%: OUTFIT PLANNER + LIVE FLAT-LAY MOCKUP */}
+          {/* LEFT 50%: OUTFIT PLANNER (1 stage at a time) */}
           <section className="space-y-6 rounded-3xl border border-black/10 bg-white/95 p-7">
-            <div>
-              <h2 className="font-serif text-2xl text-[#18181B]">
-                Outfit Planner
-              </h2>
-              <p className="mt-1 text-sm text-[#52525B]">
-                Start with one piece, a few pieces, or leave it blank to explore.
-              </p>
-            </div>
-
-            {/* Starting Pieces & Teachable Taste */}
-            <div className="space-y-4 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <label className="block text-sm font-medium text-[#27272A]">
-                  Pieces you already have
-                </label>
-                <input
-                  type="text"
-                  value={piecesInput}
-                  onChange={(e) => setPiecesInput(e.target.value)}
-                  placeholder="e.g. grey wide-leg pants, silver watch"
-                  className="mt-2 w-full rounded-xl border border-[#E5E0D8] bg-white px-4 py-2.5 text-sm text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#4A5D52] focus:outline-none"
-                />
+                <h2 className="font-serif text-2xl text-[#18181B]">
+                  Outfit Planner
+                </h2>
+                <p className="mt-1 text-sm text-[#52525B]">
+                  {outfitStage === "setup" &&
+                    "Start with one piece, a few pieces, or leave it blank."}
+                  {outfitStage === "options" &&
+                    "Pick a direction to open its flat-lay board."}
+                  {outfitStage === "board" &&
+                    `${activeOutfit.name} · ${activeOutfit.stylingMove}`}
+                </p>
               </div>
 
-              <div className="flex flex-wrap gap-2">
-                {AESTHETICS.map((item) => (
+              {/* Section Switcher */}
+              <div className="flex rounded-xl border border-[#E5E0D8] bg-[#FAF9F6] p-1 text-sm">
+                <button
+                  type="button"
+                  onClick={() => setOutfitStage("setup")}
+                  className={`cursor-pointer rounded-lg px-3 py-1.5 transition ${
+                    outfitStage === "setup"
+                      ? "bg-[#18181B] text-white"
+                      : "text-[#52525B] hover:text-[#18181B]"
+                  }`}
+                >
+                  Brief
+                </button>
+                <button
+                  type="button"
+                  disabled={concepts.length === 0}
+                  onClick={() => setOutfitStage("options")}
+                  className={`cursor-pointer rounded-lg px-3 py-1.5 transition disabled:opacity-40 ${
+                    outfitStage === "options"
+                      ? "bg-[#18181B] text-white"
+                      : "text-[#52525B] hover:text-[#18181B]"
+                  }`}
+                >
+                  Options ({concepts.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOutfitStage("board")}
+                  className={`cursor-pointer rounded-lg px-3 py-1.5 transition ${
+                    outfitStage === "board"
+                      ? "bg-[#18181B] text-white"
+                      : "text-[#52525B] hover:text-[#18181B]"
+                  }`}
+                >
+                  Flat-Lay
+                </button>
+              </div>
+            </div>
+
+            {/* STAGE 1: BRIEF & TASTE */}
+            {outfitStage === "setup" && (
+              <div className="space-y-5 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
+                <div>
+                  <label className="block text-sm font-medium text-[#27272A]">
+                    Pieces you already have
+                  </label>
+                  <input
+                    type="text"
+                    value={piecesInput}
+                    onChange={(e) => setPiecesInput(e.target.value)}
+                    placeholder="e.g. grey wide-leg pants, silver watch"
+                    className="mt-2 w-full rounded-xl border border-[#E5E0D8] bg-white px-4 py-3 text-sm text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#4A5D52] focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {AESTHETICS.map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setAesthetic(item)}
+                      className="cursor-pointer rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2 text-sm text-[#3F3F46] transition"
+                      style={
+                        aesthetic === item
+                          ? {
+                              backgroundColor: theme.accent,
+                              borderColor: theme.accent,
+                              color: theme.accentText,
+                            }
+                          : undefined
+                      }
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-[#27272A]">
+                    Taste rules ({examples.length} saved example
+                    {examples.length === 1 ? "" : "s"})
+                  </label>
+                  <input
+                    type="text"
+                    value={tasteRules}
+                    onChange={(e) => setTasteRules(e.target.value)}
+                    placeholder="Teach it your preferred length, fit, or limits"
+                    className="mt-2 w-full rounded-xl border border-[#E5E0D8] bg-white px-4 py-2.5 text-sm text-[#18181B] focus:border-[#4A5D52] focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-2.5 sm:flex-row">
                   <button
-                    key={item}
                     type="button"
-                    onClick={() => setAesthetic(item)}
-                    className="cursor-pointer rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2 text-sm text-[#3F3F46] transition"
-                    style={
-                      aesthetic === item
-                        ? {
-                            backgroundColor: theme.accent,
-                            borderColor: theme.accent,
-                            color: theme.accentText,
-                          }
-                        : undefined
-                    }
+                    disabled={loadingMode !== null}
+                    onClick={() => handleGenerateConcepts(false)}
+                    className="flex-1 cursor-pointer rounded-xl bg-[#18181B] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#27272A] disabled:opacity-40"
                   >
-                    {item}
+                    {loadingMode === "concepts"
+                      ? "Generating..."
+                      : "Style my pieces"}
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    disabled={loadingMode !== null}
+                    onClick={() => handleGenerateConcepts(true)}
+                    className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-4 py-3 text-sm font-medium text-[#18181B] transition hover:bg-[#EFECE6] disabled:opacity-40"
+                  >
+                    Surprise me
+                  </button>
+                </div>
               </div>
+            )}
 
-              <div>
-                <label className="block text-sm font-medium text-[#27272A]">
-                  Taste rules ({examples.length} saved example
-                  {examples.length === 1 ? "" : "s"})
-                </label>
-                <input
-                  type="text"
-                  value={tasteRules}
-                  onChange={(e) => setTasteRules(e.target.value)}
-                  placeholder="Teach it your preferred length, fit, or limits"
-                  className="mt-2 w-full rounded-xl border border-[#E5E0D8] bg-white px-4 py-2.5 text-sm text-[#18181B] focus:border-[#4A5D52] focus:outline-none"
-                />
-              </div>
-
-              <div className="flex flex-col gap-2.5 sm:flex-row">
-                <button
-                  type="button"
-                  disabled={loadingMode !== null}
-                  onClick={() => handleGenerateConcepts(false)}
-                  className="flex-1 cursor-pointer rounded-xl bg-[#18181B] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#27272A] disabled:opacity-40"
-                >
-                  {loadingMode === "concepts" ? "Generating..." : "Style my pieces"}
-                </button>
-                <button
-                  type="button"
-                  disabled={loadingMode !== null}
-                  onClick={() => handleGenerateConcepts(true)}
-                  className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-4 py-3 text-sm font-medium text-[#18181B] transition hover:bg-[#EFECE6] disabled:opacity-40"
-                >
-                  Surprise me
-                </button>
-              </div>
-            </div>
-
-            {/* Generated Options */}
-            {concepts.length > 0 && (
-              <div className="space-y-3">
-                <h3 className="text-sm font-medium text-[#3F3F46]">
-                  Styling options
-                </h3>
+            {/* STAGE 2: STYLING OPTIONS */}
+            {outfitStage === "options" && (
+              <div className="space-y-4">
                 <div className="grid gap-3.5 sm:grid-cols-2">
                   {concepts.map((concept) => {
                     const selected = activeOutfit.id === concept.id;
@@ -708,10 +772,7 @@ export function ShootPlanner() {
                       <button
                         key={concept.id}
                         type="button"
-                        onClick={() => {
-                          setActiveOutfit(concept);
-                          setTitle(concept.name);
-                        }}
+                        onClick={() => handleSelectOption(concept)}
                         className="cursor-pointer rounded-2xl border p-4 text-left transition"
                         style={
                           selected
@@ -720,7 +781,7 @@ export function ShootPlanner() {
                                 borderColor: theme.accent,
                               }
                             : {
-                                backgroundColor: "#FFFFFF",
+                                backgroundColor: "#FAF9F6",
                                 borderColor: "#E5E0D8",
                               }
                         }
@@ -728,7 +789,7 @@ export function ShootPlanner() {
                         <p className="text-base font-medium text-[#18181B]">
                           {concept.name}
                         </p>
-                        <p className="mt-1 text-sm text-[#52525B]">
+                        <p className="mt-1.5 text-sm text-[#52525B]">
                           {concept.baseTop} + {concept.baseBottom}
                         </p>
                         <p className="mt-1 text-sm text-[#71717A]">
@@ -738,144 +799,167 @@ export function ShootPlanner() {
                     );
                   })}
                 </div>
+
+                <div className="flex justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setOutfitStage("setup")}
+                    className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-4 py-2.5 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6]"
+                  >
+                    Back to brief
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOutfitStage("board")}
+                    className="cursor-pointer rounded-xl bg-[#18181B] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#27272A]"
+                  >
+                    Open flat-lay
+                  </button>
+                </div>
               </div>
             )}
 
-            {/* LIVE 2D FLAT-LAY MOCKUP BOARD */}
-            <div className="space-y-5 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-base font-medium text-[#18181B]">
-                    Flat-Lay Board · {activeOutfit.name}
-                  </h3>
-                  <p className="text-sm text-[#52525B]">
-                    {activeOutfit.stylingMove}
-                  </p>
-                </div>
-                <div className="flex gap-2">
+            {/* STAGE 3: FLAT-LAY BOARD & REFINEMENT */}
+            {outfitStage === "board" && (
+              <div className="space-y-5 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <button
                     type="button"
-                    onClick={handleSaveExample}
+                    onClick={() =>
+                      setOutfitStage(concepts.length > 0 ? "options" : "setup")
+                    }
                     className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-3.5 py-2 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6]"
                   >
-                    Teach taste
+                    {concepts.length > 0 ? "Change option" : "Edit brief"}
                   </button>
-                  <button
-                    type="button"
-                    disabled={loadingMode !== null}
-                    onClick={handleBuildShootFromOutfit}
-                    className="cursor-pointer rounded-xl px-4 py-2 text-sm font-medium transition hover:opacity-90 disabled:opacity-40"
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSaveExample}
+                      className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-3.5 py-2 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6]"
+                    >
+                      Teach taste
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loadingMode !== null}
+                      onClick={handleBuildShootFromOutfit}
+                      className="cursor-pointer rounded-xl px-4 py-2 text-sm font-medium transition hover:opacity-90 disabled:opacity-40"
+                      style={{
+                        backgroundColor: theme.accent,
+                        color: theme.accentText,
+                      }}
+                    >
+                      {loadingMode === "shoot"
+                        ? "Syncing..."
+                        : "Lock into shoot"}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Visual Flat-Lay Arrangement */}
+                <div className="grid gap-3 rounded-2xl border border-black/10 bg-white p-4 sm:grid-cols-3">
+                  <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-3.5">
+                    <p className="text-xs text-[#71717A]">Headwear</p>
+                    <p className="mt-1 text-sm font-medium text-[#18181B]">
+                      {activeOutfit.headwear}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-3.5">
+                    <p className="text-xs text-[#71717A]">Eyewear</p>
+                    <p className="mt-1 text-sm font-medium text-[#18181B]">
+                      {activeOutfit.eyewear}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-3.5">
+                    <p className="text-xs text-[#71717A]">Watch &amp; Rings</p>
+                    <p className="mt-1 text-sm font-medium text-[#18181B]">
+                      {activeOutfit.wristHands}
+                    </p>
+                  </div>
+
+                  <div
+                    className="rounded-xl border p-4 sm:col-span-3"
                     style={{
-                      backgroundColor: theme.accent,
-                      color: theme.accentText,
+                      backgroundColor: theme.surfaceTint,
+                      borderColor: theme.borderTint,
                     }}
                   >
-                    {loadingMode === "shoot" ? "Syncing..." : "Lock into shoot"}
-                  </button>
-                </div>
-              </div>
-
-              {/* Visual Flat-Lay Arrangement */}
-              <div className="grid gap-3 rounded-2xl border border-black/10 bg-white p-4 sm:grid-cols-3">
-                <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-3.5">
-                  <p className="text-xs text-[#71717A]">Headwear</p>
-                  <p className="mt-1 text-sm font-medium text-[#18181B]">
-                    {activeOutfit.headwear}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-3.5">
-                  <p className="text-xs text-[#71717A]">Eyewear</p>
-                  <p className="mt-1 text-sm font-medium text-[#18181B]">
-                    {activeOutfit.eyewear}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-3.5">
-                  <p className="text-xs text-[#71717A]">Watch &amp; Rings</p>
-                  <p className="mt-1 text-sm font-medium text-[#18181B]">
-                    {activeOutfit.wristHands}
-                  </p>
-                </div>
-
-                <div
-                  className="rounded-xl border p-4 sm:col-span-3"
-                  style={{
-                    backgroundColor: theme.surfaceTint,
-                    borderColor: theme.borderTint,
-                  }}
-                >
-                  <p className="text-xs text-[#52525B]">Base — Top</p>
-                  <p className="mt-1 text-base font-medium text-[#18181B]">
-                    {activeOutfit.baseTop}
-                  </p>
-                </div>
-
-                <div
-                  className="rounded-xl border p-4 sm:col-span-2"
-                  style={{
-                    backgroundColor: theme.surfaceTint,
-                    borderColor: theme.borderTint,
-                  }}
-                >
-                  <p className="text-xs text-[#52525B]">Base — Bottom</p>
-                  <p className="mt-1 text-base font-medium text-[#18181B]">
-                    {activeOutfit.baseBottom}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-4">
-                  <p className="text-xs text-[#71717A]">Footwear</p>
-                  <p className="mt-1 text-base font-medium text-[#18181B]">
-                    {activeOutfit.footwear}
-                  </p>
-                </div>
-              </div>
-
-              {/* Editable Slots */}
-              <div className="grid gap-3 sm:grid-cols-2">
-                {(
-                  [
-                    ["baseTop", "Base Top"],
-                    ["baseBottom", "Base Bottom"],
-                    ["headwear", "Headwear"],
-                    ["eyewear", "Eyewear"],
-                    ["wristHands", "Watch & Rings"],
-                    ["footwear", "Footwear"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <div key={key}>
-                    <label className="block text-sm text-[#52525B]">
-                      {label}
-                    </label>
-                    <input
-                      type="text"
-                      value={activeOutfit[key]}
-                      onChange={(e) => updateField(key, e.target.value)}
-                      className="mt-1.5 w-full rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2 text-sm text-[#18181B] focus:border-[#4A5D52] focus:outline-none"
-                    />
+                    <p className="text-xs text-[#52525B]">Base — Top</p>
+                    <p className="mt-1 text-base font-medium text-[#18181B]">
+                      {activeOutfit.baseTop}
+                    </p>
                   </div>
-                ))}
-              </div>
 
-              <form onSubmit={handleRefineOutfit} className="flex gap-2.5">
-                <input
-                  type="text"
-                  value={refineNote}
-                  onChange={(e) => setRefineNote(e.target.value)}
-                  placeholder="Refine styling (e.g. drop cap, add tinted frames, half-tuck)"
-                  className="flex-1 rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2.5 text-sm text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#4A5D52] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={loadingMode !== null}
-                  className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-4 py-2.5 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6] disabled:opacity-40"
-                >
-                  {loadingMode === "refine" ? "Updating..." : "Refine"}
-                </button>
-              </form>
-            </div>
+                  <div
+                    className="rounded-xl border p-4 sm:col-span-2"
+                    style={{
+                      backgroundColor: theme.surfaceTint,
+                      borderColor: theme.borderTint,
+                    }}
+                  >
+                    <p className="text-xs text-[#52525B]">Base — Bottom</p>
+                    <p className="mt-1 text-base font-medium text-[#18181B]">
+                      {activeOutfit.baseBottom}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-4">
+                    <p className="text-xs text-[#71717A]">Footwear</p>
+                    <p className="mt-1 text-base font-medium text-[#18181B]">
+                      {activeOutfit.footwear}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Editable Slots */}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {(
+                    [
+                      ["baseTop", "Base Top"],
+                      ["baseBottom", "Base Bottom"],
+                      ["headwear", "Headwear"],
+                      ["eyewear", "Eyewear"],
+                      ["wristHands", "Watch & Rings"],
+                      ["footwear", "Footwear"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <div key={key}>
+                      <label className="block text-sm text-[#52525B]">
+                        {label}
+                      </label>
+                      <input
+                        type="text"
+                        value={activeOutfit[key]}
+                        onChange={(e) => updateField(key, e.target.value)}
+                        className="mt-1.5 w-full rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2 text-sm text-[#18181B] focus:border-[#4A5D52] focus:outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <form onSubmit={handleRefineOutfit} className="flex gap-2.5">
+                  <input
+                    type="text"
+                    value={refineNote}
+                    onChange={(e) => setRefineNote(e.target.value)}
+                    placeholder="Refine styling (e.g. drop cap, add tinted frames)"
+                    className="flex-1 rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2.5 text-sm text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#4A5D52] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={loadingMode !== null}
+                    className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-4 py-2.5 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6] disabled:opacity-40"
+                  >
+                    {loadingMode === "refine" ? "Updating..." : "Refine"}
+                  </button>
+                </form>
+              </div>
+            )}
           </section>
 
-          {/* RIGHT 50%: SHOOT PLANNER */}
+          {/* RIGHT 50%: SHOOT PLANNER (Frames vs. Review) */}
           <section className="space-y-6 rounded-3xl border border-black/10 bg-white/95 p-7">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -883,182 +967,262 @@ export function ShootPlanner() {
                   Shoot Sequence
                 </h2>
                 <p className="mt-1 text-sm text-[#52525B]">
-                  Tap a frame to mark it captured, or pin ones you want to keep.
+                  {shootStage === "frames"
+                    ? "Tap a frame to mark it captured, or pin ones to keep."
+                    : `${doneCount} of ${shots.length} frames matched after shooting.`}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2.5">
+
+              <div className="flex items-center gap-2">
+                <div className="flex rounded-xl border border-[#E5E0D8] bg-[#FAF9F6] p-1 text-sm">
+                  <button
+                    type="button"
+                    onClick={() => setShootStage("frames")}
+                    className={`cursor-pointer rounded-lg px-3 py-1.5 transition ${
+                      shootStage === "frames"
+                        ? "bg-[#18181B] text-white"
+                        : "text-[#52525B] hover:text-[#18181B]"
+                    }`}
+                  >
+                    Frames
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShootStage("review")}
+                    className={`cursor-pointer rounded-lg px-3 py-1.5 transition ${
+                      shootStage === "review"
+                        ? "bg-[#18181B] text-white"
+                        : "text-[#52525B] hover:text-[#18181B]"
+                    }`}
+                  >
+                    Review ({doneCount})
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   disabled={loadingMode !== null}
                   onClick={() => outfitInputRef.current?.click()}
-                  className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-[#FAF9F6] px-4 py-2.5 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6] disabled:opacity-40"
+                  className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-[#FAF9F6] px-3.5 py-2 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6] disabled:opacity-40"
                 >
-                  {loadingMode === "photo" ? "Reading..." : "Import photo"}
+                  {loadingMode === "photo" ? "Reading..." : "Import"}
                 </button>
                 <button
                   type="button"
                   disabled={loadingMode !== null}
                   onClick={() => batchInputRef.current?.click()}
-                  className="cursor-pointer rounded-xl bg-[#18181B] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#27272A] disabled:opacity-40"
+                  className="cursor-pointer rounded-xl bg-[#18181B] px-3.5 py-2 text-sm font-medium text-white hover:bg-[#27272A] disabled:opacity-40"
                 >
                   {loadingMode === "match" ? "Scanning..." : "Match photos"}
                 </button>
               </div>
             </div>
 
-            {/* Lighting & Count */}
-            <div className="space-y-3 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
-              <div>
-                <label className="block text-sm font-medium text-[#27272A]">
-                  Lighting direction
-                </label>
-                <input
-                  type="text"
-                  value={lighting}
-                  onChange={(e) => setLighting(e.target.value)}
-                  className="mt-2 w-full rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2.5 text-sm text-[#27272A] focus:border-[#4A5D52] focus:outline-none"
-                />
-              </div>
+            {shootStage === "frames" ? (
+              <>
+                <div className="space-y-3 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
+                  <div>
+                    <label className="block text-sm font-medium text-[#27272A]">
+                      Lighting direction
+                    </label>
+                    <input
+                      type="text"
+                      value={lighting}
+                      onChange={(e) => setLighting(e.target.value)}
+                      className="mt-2 w-full rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2.5 text-sm text-[#27272A] focus:border-[#4A5D52] focus:outline-none"
+                    />
+                  </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap gap-2">
-                  {LOCATIONS.map((loc) => (
-                    <button
-                      key={loc}
-                      type="button"
-                      onClick={() => setLocation(loc)}
-                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-sm transition ${
-                        location === loc
-                          ? "border-[#18181B] bg-[#18181B] text-white"
-                          : "border-[#E5E0D8] bg-white text-[#52525B]"
-                      }`}
-                    >
-                      {loc}
-                    </button>
-                  ))}
-                </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap gap-2">
+                      {LOCATIONS.map((loc) => (
+                        <button
+                          key={loc}
+                          type="button"
+                          onClick={() => setLocation(loc)}
+                          className={`cursor-pointer rounded-xl border px-3 py-1.5 text-sm transition ${
+                            location === loc
+                              ? "border-[#18181B] bg-[#18181B] text-white"
+                              : "border-[#E5E0D8] bg-white text-[#52525B]"
+                          }`}
+                        >
+                          {loc}
+                        </button>
+                      ))}
+                    </div>
 
-                <div className="flex items-center gap-1.5">
-                  {SHOT_COUNTS.map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => setShotCount(n)}
-                      className={`h-9 w-10 cursor-pointer rounded-xl border text-sm ${
-                        shotCount === n
-                          ? "border-[#18181B] bg-[#18181B] text-white"
-                          : "border-[#E5E0D8] bg-white text-[#52525B]"
-                      }`}
-                    >
-                      {n}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Shot Cards */}
-            <div className="grid gap-4 sm:grid-cols-2">
-              {shots.map((shot, i) => (
-                <article
-                  key={shot.id}
-                  className="rounded-2xl border border-black/10 bg-white p-4 transition"
-                  style={
-                    shot.done
-                      ? {
-                          backgroundColor: theme.surfaceTint,
-                          borderColor: theme.borderTint,
-                        }
-                      : undefined
-                  }
-                >
-                  <div className="flex items-start gap-3.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setShots((prev) =>
-                          prev.map((s) =>
-                            s.id === shot.id ? { ...s, done: !s.done } : s
-                          )
-                        )
-                      }
-                      className="h-16 w-16 shrink-0 cursor-pointer overflow-hidden rounded-xl border border-black/10 bg-[#FAF9F6] text-sm text-[#71717A]"
-                    >
-                      {shot.thumbnail ? (
-                        <img
-                          src={shot.thumbnail}
-                          alt={shot.label}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        `0${i + 1}`
-                      )}
-                    </button>
-
-                    <div className="min-w-0 flex-1">
-                      <p className="text-base font-medium text-[#18181B]">
-                        {shot.label}
-                      </p>
-                      <p className="mt-1 text-sm leading-snug text-[#52525B]">
-                        {shot.aiNote || shot.angle}
-                      </p>
+                    <div className="flex items-center gap-1.5">
+                      {SHOT_COUNTS.map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setShotCount(n)}
+                          className={`h-9 w-10 cursor-pointer rounded-xl border text-sm ${
+                            shotCount === n
+                              ? "border-[#18181B] bg-[#18181B] text-white"
+                              : "border-[#E5E0D8] bg-white text-[#52525B]"
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
                     </div>
                   </div>
+                </div>
 
-                  <div className="mt-4 flex items-center justify-between border-t border-black/5 pt-3 text-sm text-[#52525B]">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setShots((prev) =>
-                          prev.map((s) =>
-                            s.id === shot.id ? { ...s, locked: !s.locked } : s
-                          )
-                        )
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {shots.map((shot, i) => (
+                    <article
+                      key={shot.id}
+                      className="rounded-2xl border border-black/10 bg-white p-4 transition"
+                      style={
+                        shot.done
+                          ? {
+                              backgroundColor: theme.surfaceTint,
+                              borderColor: theme.borderTint,
+                            }
+                          : undefined
                       }
-                      className="cursor-pointer hover:text-[#18181B]"
                     >
-                      {shot.locked ? "Pinned" : "Pin frame"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setShots((prev) => prev.filter((s) => s.id !== shot.id))
-                      }
-                      className="cursor-pointer hover:text-[#9A5B47]"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
+                      <div className="flex items-start gap-3.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShots((prev) =>
+                              prev.map((s) =>
+                                s.id === shot.id ? { ...s, done: !s.done } : s
+                              )
+                            )
+                          }
+                          className="h-16 w-16 shrink-0 cursor-pointer overflow-hidden rounded-xl border border-black/10 bg-[#FAF9F6] text-sm text-[#71717A]"
+                        >
+                          {shot.thumbnail ? (
+                            <img
+                              src={shot.thumbnail}
+                              alt={shot.label}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            `0${i + 1}`
+                          )}
+                        </button>
 
-            {/* Add Custom Frame */}
-            <form
-              onSubmit={addCustomShot}
-              className="flex flex-col gap-2.5 sm:flex-row"
-            >
-              <input
-                type="text"
-                value={newShotLabel}
-                onChange={(e) => setNewShotLabel(e.target.value)}
-                placeholder="Add custom frame"
-                className="flex-1 rounded-xl border border-[#E5E0D8] bg-[#FAF9F6] px-3.5 py-2.5 text-sm text-[#18181B] focus:bg-white focus:outline-none"
-              />
-              <input
-                type="text"
-                value={newShotAngle}
-                onChange={(e) => setNewShotAngle(e.target.value)}
-                placeholder="Framing note"
-                className="rounded-xl border border-[#E5E0D8] bg-[#FAF9F6] px-3.5 py-2.5 text-sm text-[#18181B] focus:bg-white focus:outline-none sm:w-44"
-              />
-              <button
-                type="submit"
-                className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-4 py-2.5 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6]"
-              >
-                Add
-              </button>
-            </form>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-base font-medium text-[#18181B]">
+                            {shot.label}
+                          </p>
+                          <p className="mt-1 text-sm leading-snug text-[#52525B]">
+                            {shot.aiNote || shot.angle}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex items-center justify-between border-t border-black/5 pt-3 text-sm text-[#52525B]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShots((prev) =>
+                              prev.map((s) =>
+                                s.id === shot.id
+                                  ? { ...s, locked: !s.locked }
+                                  : s
+                              )
+                            )
+                          }
+                          className="cursor-pointer hover:text-[#18181B]"
+                        >
+                          {shot.locked ? "Pinned" : "Pin frame"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShots((prev) =>
+                              prev.filter((s) => s.id !== shot.id)
+                            )
+                          }
+                          className="cursor-pointer hover:text-[#9A5B47]"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={addCustomShot}
+                  className="flex flex-col gap-2.5 sm:flex-row"
+                >
+                  <input
+                    type="text"
+                    value={newShotLabel}
+                    onChange={(e) => setNewShotLabel(e.target.value)}
+                    placeholder="Add custom frame"
+                    className="flex-1 rounded-xl border border-[#E5E0D8] bg-[#FAF9F6] px-3.5 py-2.5 text-sm text-[#18181B] focus:bg-white focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={newShotAngle}
+                    onChange={(e) => setNewShotAngle(e.target.value)}
+                    placeholder="Framing note"
+                    className="rounded-xl border border-[#E5E0D8] bg-[#FAF9F6] px-3.5 py-2.5 text-sm text-[#18181B] focus:bg-white focus:outline-none sm:w-44"
+                  />
+                  <button
+                    type="submit"
+                    className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-4 py-2.5 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6]"
+                  >
+                    Add
+                  </button>
+                </form>
+              </>
+            ) : (
+              <div className="space-y-4 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm text-[#52525B]">
+                    Matched captures ({doneCount}/{shots.length})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => batchInputRef.current?.click()}
+                    className="cursor-pointer rounded-xl bg-[#18181B] px-3.5 py-2 text-sm font-medium text-white hover:bg-[#27272A]"
+                  >
+                    Match more photos
+                  </button>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {shots
+                    .filter((s) => s.done || s.thumbnail)
+                    .map((shot) => (
+                      <div
+                        key={shot.id}
+                        className="rounded-2xl border border-black/10 bg-white p-3.5"
+                      >
+                        {shot.thumbnail && (
+                          <img
+                            src={shot.thumbnail}
+                            alt={shot.label}
+                            className="mb-3 h-36 w-full rounded-xl object-cover"
+                          />
+                        )}
+                        <p className="text-sm font-medium text-[#18181B]">
+                          {shot.label}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[#6B6B6F]">
+                          {shot.aiNote || shot.angle}
+                        </p>
+                      </div>
+                    ))}
+                </div>
+
+                {shots.every((s) => !s.done && !s.thumbnail) && (
+                  <p className="py-8 text-center text-sm text-[#6B6B6F]">
+                    No captures matched yet. Switch to Frames or click Match
+                    photos.
+                  </p>
+                )}
+              </div>
+            )}
           </section>
         </div>
       </div>
