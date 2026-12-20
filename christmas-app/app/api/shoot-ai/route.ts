@@ -38,11 +38,13 @@ const OUTFIT_CONCEPT_PROPS = {
   id: { type: "STRING" },
   name: { type: "STRING" },
   angleTag: { type: "STRING" },
-  top: { type: "STRING" },
-  bottom: { type: "STRING" },
+  baseTop: { type: "STRING" },
+  baseBottom: { type: "STRING" },
+  headwear: { type: "STRING" },
+  eyewear: { type: "STRING" },
+  wristHands: { type: "STRING" },
   footwear: { type: "STRING" },
-  accessories: { type: "STRING" },
-  stylingNote: { type: "STRING" },
+  stylingMove: { type: "STRING" },
   palette: {
     type: "ARRAY",
     items: {
@@ -68,11 +70,13 @@ const CONCEPTS_SCHEMA = {
           "id",
           "name",
           "angleTag",
-          "top",
-          "bottom",
+          "baseTop",
+          "baseBottom",
+          "headwear",
+          "eyewear",
+          "wristHands",
           "footwear",
-          "accessories",
-          "stylingNote",
+          "stylingMove",
           "palette",
         ],
       },
@@ -88,11 +92,13 @@ const REFINE_SCHEMA = {
     "id",
     "name",
     "angleTag",
-    "top",
-    "bottom",
+    "baseTop",
+    "baseBottom",
+    "headwear",
+    "eyewear",
+    "wristHands",
     "footwear",
-    "accessories",
-    "stylingNote",
+    "stylingMove",
     "palette",
   ],
 };
@@ -138,12 +144,35 @@ async function callGemini(parts: unknown[], responseSchema: Record<string, unkno
   return JSON.parse(text);
 }
 
-function buildTasteBlock(taste?: { aesthetic?: string; rules?: string }) {
+function buildTasteBlock(taste?: {
+  aesthetic?: string;
+  rules?: string;
+  examples?: {
+    baseTop: string;
+    baseBottom: string;
+    footwear: string;
+    stylingMove: string;
+  }[];
+}) {
   const aesthetic = taste?.aesthetic?.trim() || "Editorial";
   const rules = taste?.rules?.trim();
+  const examples = Array.isArray(taste?.examples) ? taste.examples.slice(0, 3) : [];
+
+  const exampleLines = examples.length
+    ? `Approved examples (match this exact brevity):\n${examples
+        .map(
+          (ex) =>
+            `- baseTop: "${ex.baseTop}" | baseBottom: "${ex.baseBottom}" | footwear: "${ex.footwear}" | stylingMove: "${ex.stylingMove}"`
+        )
+        .join("\n")}`
+    : `Examples: baseTop: "black boxy tee" | baseBottom: "grey wide-leg pants" | footwear: "black loafers" | stylingMove: "half-tuck, sleeves pushed once"`;
+
   return [
     `Aesthetic: ${aesthetic}`,
-    rules ? `Learned taste rules (always honor): ${rules}` : "",
+    "Strict brevity: baseTop, baseBottom, headwear, eyewear, wristHands, and footwear MUST each be 2-5 words. No essays, no marketing adjectives.",
+    "Separate the base (top + bottom) from styling details (headwear, eyewear, watch/rings, footwear, and how it is worn).",
+    exampleLines,
+    rules ? `Learned taste rules: ${rules}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -155,7 +184,7 @@ export async function POST(req: Request) {
     const { mode, images, shots, brief, pieces, outfit, instruction, taste } = body;
     const tasteBlock = buildTasteBlock(taste);
 
-    // MODE 1: Generate outfit directions from 0, 1, or multiple pieces
+    // MODE 1: Generate outfit directions (Base + Styling) from 0, 1, or multiple pieces
     if (mode === "concepts") {
       const knownPieces = Array.isArray(pieces)
         ? pieces.map((p: string) => p.trim()).filter(Boolean)
@@ -163,18 +192,18 @@ export async function POST(req: Request) {
 
       const startingPoint =
         knownPieces.length > 0
-          ? `Pieces the user already plans to wear (incorporate them naturally across the options): ${knownPieces.join(", ")}`
-          : "No pieces chosen yet. Invent 4 distinct, cohesive outfits from scratch.";
+          ? `Pieces already planned (keep them as the anchor/base where possible): ${knownPieces.join(", ")}`
+          : "No pieces picked yet. Invent 4 distinct, wearable looks from scratch.";
 
       const parts = [
         {
           text: `
-You are an editorial wardrobe director.
+You are an editorial stylist.
 ${startingPoint}
 ${tasteBlock}
 
-Return 4 genuinely different outfit options so the user can compare and pick one.
-Each option needs: id, name (2-3 words), angleTag (short direction label), top, bottom, footwear, accessories, stylingNote (1 clear sentence), and palette (4 swatches with name + hex).
+Return 4 genuinely different styling directions around the base.
+Each option needs: id, name (2-3 words), angleTag (1-2 words), baseTop, baseBottom, headwear (or "none"), eyewear (or "none"), wristHands (watch/rings), footwear, stylingMove (3-7 word tuck/cuff/layering action), and palette (4 swatches with name + hex).
           `.trim(),
         },
       ];
@@ -183,30 +212,33 @@ Each option needs: id, name (2-3 words), angleTag (short direction label), top, 
       return NextResponse.json(result);
     }
 
-    // MODE 2: Refine the selected outfit while respecting learned taste rules
+    // MODE 2: Refine the active outfit while honoring learned taste
     if (mode === "refine") {
       if (!outfit) {
         return NextResponse.json({ error: "No active outfit to refine." }, { status: 400 });
       }
 
-      const note = instruction?.trim() || "Refine proportions and color balance.";
+      const note = instruction?.trim() || "Tighten proportions and styling balance.";
 
       const parts = [
         {
           text: `
-You are an editorial wardrobe director refining an outfit.
+You are an editorial stylist refining an active look.
 ${tasteBlock}
 
-Current outfit:
+Current look:
 - Name: ${outfit.name || "Active Look"}
-- Top: ${outfit.top || ""}
-- Bottom: ${outfit.bottom || ""}
+- Base Top: ${outfit.baseTop || ""}
+- Base Bottom: ${outfit.baseBottom || ""}
+- Headwear: ${outfit.headwear || "none"}
+- Eyewear: ${outfit.eyewear || "none"}
+- Wrist & Hands: ${outfit.wristHands || ""}
 - Footwear: ${outfit.footwear || ""}
-- Accessories: ${outfit.accessories || ""}
+- Styling Move: ${outfit.stylingMove || ""}
 
 Edit request: "${note}"
 
-Return id, name, angleTag, top, bottom, footwear, accessories, stylingNote, and 4 palette swatches (name + hex).
+Return id, name, angleTag, baseTop, baseBottom, headwear, eyewear, wristHands, footwear, stylingMove, and 4 palette swatches.
           `.trim(),
         },
       ];
@@ -237,7 +269,7 @@ Analyze this outfit photo and return:
 - title: 2-4 words
 - lighting: 1 clear sentence on exposure and light
 - palette: 4 swatches (name + hex)
-- shots: 6 specific shots tailored to the silhouette and pieces
+- shots: 6 specific shots tailored to the silhouette and styling
           `.trim(),
         },
       ];
@@ -246,12 +278,12 @@ Analyze this outfit photo and return:
       return NextResponse.json(result);
     }
 
-    // MODE 4: Generate shoot sheet from the finalized outfit
+    // MODE 4: Generate shoot sheet from finalized Base + Styling look
     if (mode === "brief") {
       const outfitSummary = brief?.outfit?.trim();
       if (!outfitSummary) {
         return NextResponse.json(
-          { error: "Pick or enter an outfit before building the shoot plan." },
+          { error: "Add at least one outfit piece first." },
           { status: 400 }
         );
       }
@@ -267,8 +299,8 @@ Analyze this outfit photo and return:
 You are an editorial fashion photographer.
 ${tasteBlock}
 
-Design a shoot sheet from this outfit:
-- Outfit: ${outfitSummary}
+Design a shoot sheet from this look:
+- Look: ${outfitSummary}
 - Location / Light: ${location}
 - Shots: ${shotCount}
 

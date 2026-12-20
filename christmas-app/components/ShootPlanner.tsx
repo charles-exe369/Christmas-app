@@ -12,12 +12,21 @@ interface OutfitConcept {
   id: string;
   name: string;
   angleTag: string;
-  top: string;
-  bottom: string;
+  baseTop: string;
+  baseBottom: string;
+  headwear: string;
+  eyewear: string;
+  wristHands: string;
   footwear: string;
-  accessories: string;
-  stylingNote: string;
+  stylingMove: string;
   palette: Swatch[];
+}
+
+interface TasteExample {
+  baseTop: string;
+  baseBottom: string;
+  footwear: string;
+  stylingMove: string;
 }
 
 interface ShotItem {
@@ -30,7 +39,7 @@ interface ShotItem {
   aiNote?: string;
 }
 
-const STORAGE_KEY = "studio_planner_taste_v1";
+const STORAGE_KEY = "studio_planner_taste_v2";
 
 const DEFAULT_PALETTE: Swatch[] = [
   { name: "Oat", hex: "#E7E2D8" },
@@ -39,31 +48,66 @@ const DEFAULT_PALETTE: Swatch[] = [
   { name: "Clay", hex: "#A46B56" },
 ];
 
+const DEFAULT_EXAMPLES: TasteExample[] = [
+  {
+    baseTop: "black boxy tee",
+    baseBottom: "grey wide-leg pants",
+    footwear: "black loafers",
+    stylingMove: "half-tuck, sleeves pushed once",
+  },
+];
+
 const INITIAL_OUTFIT: OutfitConcept = {
   id: "base",
-  name: "Pleated Baseline",
-  angleTag: "Starting look",
-  top: "Cropped charcoal overshirt",
-  bottom: "Wide-leg double-pleated trousers",
-  footwear: "Black leather loafers",
-  accessories: "Silver watch, subtle rings",
-  stylingNote:
-    "Start with one piece, a few pieces you want to pair, or leave it blank to explore options.",
+  name: "Pleated Study",
+  angleTag: "Base + styling",
+  baseTop: "cropped black top",
+  baseBottom: "grey wide-leg pants",
+  headwear: "low cap",
+  eyewear: "clear frames",
+  wristHands: "silver watch, two rings",
+  footwear: "black loafers",
+  stylingMove: "half-tuck, cuff stacked at ankle",
   palette: DEFAULT_PALETTE,
 };
 
 const DEFAULT_SHOTS: ShotItem[] = [
   { id: "n1", label: "Full Silhouette", angle: "Eye level, clean background", done: false },
-  { id: "n2", label: "Pleat & Drape", angle: "Low angle showing movement", done: false },
-  { id: "n3", label: "Footwear & Hem", angle: "Crop at the trouser break", done: false },
-  { id: "n4", label: "Details", angle: "Hands near pocket, soft focus", done: false },
-  { id: "n5", label: "Side Profile", angle: "Edge light along shoulder and leg", done: false },
-  { id: "n6", label: "Editorial Pause", angle: "Off-camera gaze, clean space", done: false },
+  { id: "n2", label: "Base & Tuck", angle: "Waistline crop showing drape", done: false },
+  { id: "n3", label: "Styling Details", angle: "Watch, rings, and frames", done: false },
+  { id: "n4", label: "Footwear & Hem", angle: "Low angle at trouser break", done: false },
+  { id: "n5", label: "Side Profile", angle: "Soft edge light along silhouette", done: false },
+  { id: "n6", label: "Editorial Pause", angle: "Off-camera gaze, calm space", done: false },
 ];
 
 const AESTHETICS = ["Editorial", "Simple Minimal", "Relaxed Tailored", "Street Quiet"];
 const LOCATIONS = ["Open Shade", "Morning Light", "Soft Indoors", "Dusk"];
 const SHOT_COUNTS = [4, 6, 8];
+
+function clampWords(value: string, maxWords = 6) {
+  const words = value.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= maxWords) return value.trim();
+  return words.slice(0, maxWords).join(" ");
+}
+
+function normalizeConcept(raw: Partial<OutfitConcept>, index: number): OutfitConcept {
+  return {
+    id: raw.id || `look-${index}`,
+    name: clampWords(raw.name || "Untitled Look", 4),
+    angleTag: clampWords(raw.angleTag || "Styling", 3),
+    baseTop: clampWords(raw.baseTop || "plain tee", 5),
+    baseBottom: clampWords(raw.baseBottom || "wide trousers", 5),
+    headwear: clampWords(raw.headwear || "none", 4),
+    eyewear: clampWords(raw.eyewear || "none", 4),
+    wristHands: clampWords(raw.wristHands || "watch", 5),
+    footwear: clampWords(raw.footwear || "loafers", 5),
+    stylingMove: clampWords(raw.stylingMove || "relaxed tuck", 7),
+    palette:
+      Array.isArray(raw.palette) && raw.palette.length > 0
+        ? raw.palette.slice(0, 4)
+        : DEFAULT_PALETTE,
+  };
+}
 
 function hexToRgb(hex: string) {
   const clean = hex.replace("#", "").trim();
@@ -132,20 +176,21 @@ function buildOutfitTheme(palette: Swatch[]) {
 }
 
 export function ShootPlanner() {
-  // Teachable aesthetic & taste memory
+  // Teachable taste memory
   const [aesthetic, setAesthetic] = useState("Editorial");
   const [tasteRules, setTasteRules] = useState(
-    "Keep silhouettes clean, avoid loud logos, favor natural textures."
+    "Short labels only. Keep silhouettes clean and uncrowded."
   );
+  const [examples, setExamples] = useState<TasteExample[]>(DEFAULT_EXAMPLES);
 
-  // Multi-piece outfit exploration
+  // Outfit exploration & live flat-lay mockup
   const [piecesInput, setPiecesInput] = useState("");
   const [concepts, setConcepts] = useState<OutfitConcept[]>([]);
   const [activeOutfit, setActiveOutfit] = useState<OutfitConcept>(INITIAL_OUTFIT);
   const [refineNote, setRefineNote] = useState("");
 
   // Shoot planner
-  const [title, setTitle] = useState("Pleated Baseline");
+  const [title, setTitle] = useState("Pleated Study");
   const [lighting, setLighting] = useState(
     "Open shade or diffused side light. Keep highlights clean and shadows soft."
   );
@@ -172,6 +217,9 @@ export function ShootPlanner() {
       const saved = JSON.parse(raw);
       if (saved.aesthetic) setAesthetic(saved.aesthetic);
       if (typeof saved.tasteRules === "string") setTasteRules(saved.tasteRules);
+      if (Array.isArray(saved.examples) && saved.examples.length > 0) {
+        setExamples(saved.examples.slice(0, 3));
+      }
     } catch {
       // ignore storage errors
     }
@@ -181,12 +229,12 @@ export function ShootPlanner() {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ aesthetic, tasteRules })
+        JSON.stringify({ aesthetic, tasteRules, examples })
       );
     } catch {
       // ignore storage errors
     }
-  }, [aesthetic, tasteRules]);
+  }, [aesthetic, tasteRules, examples]);
 
   const doneCount = shots.filter((s) => s.done).length;
   const progress = Math.round((doneCount / (shots.length || 1)) * 100);
@@ -209,7 +257,7 @@ export function ShootPlanner() {
     setNotice(
       pieces.length > 0
         ? `Styling ${pieces.length} piece${pieces.length > 1 ? "s" : ""} into directions...`
-        : "Generating full outfit options..."
+        : "Generating full base + styling directions..."
     );
 
     try {
@@ -219,7 +267,7 @@ export function ShootPlanner() {
         body: JSON.stringify({
           mode: "concepts",
           pieces,
-          taste: { aesthetic, rules: tasteRules },
+          taste: { aesthetic, rules: tasteRules, examples },
         }),
       });
       if (!res.ok) {
@@ -228,14 +276,16 @@ export function ShootPlanner() {
       }
       const data = await res.json();
       const nextConcepts: OutfitConcept[] = Array.isArray(data.concepts)
-        ? data.concepts
+        ? data.concepts.map((c: Partial<OutfitConcept>, i: number) =>
+            normalizeConcept(c, i)
+          )
         : [];
       setConcepts(nextConcepts);
       if (nextConcepts[0]) {
         setActiveOutfit(nextConcepts[0]);
         setTitle(nextConcepts[0].name);
       }
-      setNotice("Pick an outfit below to edit or lock into your shoot.");
+      setNotice("Pick a look to load into the flat-lay board.");
     } catch (err) {
       setNotice(
         err instanceof Error ? err.message : "Could not generate outfits.",
@@ -250,7 +300,7 @@ export function ShootPlanner() {
     e.preventDefault();
     if (!refineNote.trim()) return;
     setLoadingMode("refine");
-    setNotice("Refining the active outfit...");
+    setNotice("Refining the active look...");
 
     try {
       const res = await fetch("/api/shoot-ai", {
@@ -260,26 +310,27 @@ export function ShootPlanner() {
           mode: "refine",
           outfit: activeOutfit,
           instruction: refineNote.trim(),
-          taste: { aesthetic, rules: tasteRules },
+          taste: { aesthetic, rules: tasteRules, examples },
         }),
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         throw new Error(errData.error || `HTTP ${res.status}`);
       }
-      const updated: OutfitConcept = await res.json();
+      const raw = await res.json();
+      const updated = normalizeConcept(raw, 0);
       setActiveOutfit(updated);
-      setTitle(updated.name || title);
+      setTitle(updated.name);
       setConcepts((prev) =>
         prev.some((c) => c.id === updated.id)
           ? prev.map((c) => (c.id === updated.id ? updated : c))
           : [updated, ...prev]
       );
       setRefineNote("");
-      setNotice("Outfit updated.");
+      setNotice("Flat-lay updated.");
     } catch (err) {
       setNotice(
-        err instanceof Error ? err.message : "Could not refine outfit.",
+        err instanceof Error ? err.message : "Could not refine look.",
         true
       );
     } finally {
@@ -287,23 +338,31 @@ export function ShootPlanner() {
     }
   };
 
+  const handleSaveExample = () => {
+    const next: TasteExample = {
+      baseTop: activeOutfit.baseTop,
+      baseBottom: activeOutfit.baseBottom,
+      footwear: activeOutfit.footwear,
+      stylingMove: activeOutfit.stylingMove,
+    };
+    setExamples((prev) => [next, ...prev].slice(0, 3));
+    setNotice("Saved this look as a style example for future generations.");
+  };
+
   const handleBuildShootFromOutfit = async () => {
     const summary = [
-      activeOutfit.top && `Top: ${activeOutfit.top}`,
-      activeOutfit.bottom && `Bottom: ${activeOutfit.bottom}`,
-      activeOutfit.footwear && `Footwear: ${activeOutfit.footwear}`,
-      activeOutfit.accessories && `Accessories: ${activeOutfit.accessories}`,
+      `Base: ${activeOutfit.baseTop} + ${activeOutfit.baseBottom}`,
+      activeOutfit.headwear !== "none" && `Headwear: ${activeOutfit.headwear}`,
+      activeOutfit.eyewear !== "none" && `Eyewear: ${activeOutfit.eyewear}`,
+      `Wrist/Hands: ${activeOutfit.wristHands}`,
+      `Footwear: ${activeOutfit.footwear}`,
+      `Styling move: ${activeOutfit.stylingMove}`,
     ]
       .filter(Boolean)
       .join(" · ");
 
-    if (!summary) {
-      setNotice("Add at least one outfit piece first.", true);
-      return;
-    }
-
     setLoadingMode("shoot");
-    setNotice("Updating shot list and lighting...");
+    setNotice("Syncing shot list and lighting...");
 
     try {
       const res = await fetch("/api/shoot-ai", {
@@ -312,7 +371,7 @@ export function ShootPlanner() {
         body: JSON.stringify({
           mode: "brief",
           brief: { outfit: summary, location, shotCount },
-          taste: { aesthetic, rules: tasteRules },
+          taste: { aesthetic, rules: tasteRules, examples },
         }),
       });
       if (!res.ok) {
@@ -342,7 +401,7 @@ export function ShootPlanner() {
           return [...locked, ...generated];
         });
       }
-      setNotice("Shoot plan synced to your active outfit.");
+      setNotice("Shoot plan locked to your flat-lay look.");
     } catch (err) {
       setNotice(
         err instanceof Error ? err.message : "Could not build shoot plan.",
@@ -366,7 +425,7 @@ export function ShootPlanner() {
         body: JSON.stringify({
           mode: "generate",
           images: [{ base64: compressed.base64, mimeType: compressed.mimeType }],
-          taste: { aesthetic, rules: tasteRules },
+          taste: { aesthetic, rules: tasteRules, examples },
         }),
       });
       if (!res.ok) {
@@ -478,6 +537,13 @@ export function ShootPlanner() {
     setNewShotAngle("");
   };
 
+  const updateField = (
+    key: keyof Omit<OutfitConcept, "id" | "palette">,
+    value: string
+  ) => {
+    setActiveOutfit((prev) => ({ ...prev, [key]: value }));
+  };
+
   return (
     <div
       className="min-h-dvh text-base text-[#18181B] transition-colors duration-500"
@@ -500,7 +566,7 @@ export function ShootPlanner() {
       />
 
       <div className="mx-auto max-w-7xl px-6 py-10 lg:px-10">
-        {/* Clean Header */}
+        {/* Header */}
         <header className="flex flex-col gap-4 border-b border-black/10 pb-7 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 flex-1">
             <input
@@ -547,29 +613,29 @@ export function ShootPlanner() {
 
         {/* 50/50 Studio */}
         <div className="mt-8 grid gap-8 xl:grid-cols-2 xl:items-start">
-          {/* LEFT 50%: OUTFIT PLANNER */}
+          {/* LEFT 50%: OUTFIT PLANNER + LIVE FLAT-LAY MOCKUP */}
           <section className="space-y-6 rounded-3xl border border-black/10 bg-white/95 p-7">
             <div>
               <h2 className="font-serif text-2xl text-[#18181B]">
                 Outfit Planner
               </h2>
               <p className="mt-1 text-sm text-[#52525B]">
-                Enter one piece, a few pieces you want to pair, or leave it blank.
+                Start with one piece, a few pieces, or leave it blank to explore.
               </p>
             </div>
 
-            {/* Pieces Input + Aesthetic */}
+            {/* Starting Pieces & Teachable Taste */}
             <div className="space-y-4 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
               <div>
                 <label className="block text-sm font-medium text-[#27272A]">
-                  Pieces you already have in mind
+                  Pieces you already have
                 </label>
-                <textarea
-                  rows={2}
+                <input
+                  type="text"
                   value={piecesInput}
                   onChange={(e) => setPiecesInput(e.target.value)}
-                  placeholder="e.g. Black pleated trousers, cropped overshirt"
-                  className="mt-2 w-full resize-none rounded-xl border border-[#E5E0D8] bg-white px-4 py-3 text-sm text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#4A5D52] focus:outline-none"
+                  placeholder="e.g. grey wide-leg pants, silver watch"
+                  className="mt-2 w-full rounded-xl border border-[#E5E0D8] bg-white px-4 py-2.5 text-sm text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#4A5D52] focus:outline-none"
                 />
               </div>
 
@@ -597,13 +663,14 @@ export function ShootPlanner() {
 
               <div>
                 <label className="block text-sm font-medium text-[#27272A]">
-                  Saved taste notes
+                  Taste rules ({examples.length} saved example
+                  {examples.length === 1 ? "" : "s"})
                 </label>
                 <input
                   type="text"
                   value={tasteRules}
                   onChange={(e) => setTasteRules(e.target.value)}
-                  placeholder="Teach it what you like or avoid"
+                  placeholder="Teach it your preferred length, fit, or limits"
                   className="mt-2 w-full rounded-xl border border-[#E5E0D8] bg-white px-4 py-2.5 text-sm text-[#18181B] focus:border-[#4A5D52] focus:outline-none"
                 />
               </div>
@@ -632,7 +699,7 @@ export function ShootPlanner() {
             {concepts.length > 0 && (
               <div className="space-y-3">
                 <h3 className="text-sm font-medium text-[#3F3F46]">
-                  Generated options
+                  Styling options
                 </h3>
                 <div className="grid gap-3.5 sm:grid-cols-2">
                   {concepts.map((concept) => {
@@ -662,10 +729,10 @@ export function ShootPlanner() {
                           {concept.name}
                         </p>
                         <p className="mt-1 text-sm text-[#52525B]">
-                          {concept.top} · {concept.bottom}
+                          {concept.baseTop} + {concept.baseBottom}
                         </p>
                         <p className="mt-1 text-sm text-[#71717A]">
-                          {concept.footwear}
+                          {concept.stylingMove}
                         </p>
                       </button>
                     );
@@ -674,33 +741,105 @@ export function ShootPlanner() {
               </div>
             )}
 
-            {/* Active Outfit Editor */}
-            <div className="space-y-4 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
+            {/* LIVE 2D FLAT-LAY MOCKUP BOARD */}
+            <div className="space-y-5 rounded-2xl border border-[#EAE5DC] bg-[#FAF9F6] p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-base font-medium text-[#18181B]">
-                  {activeOutfit.name}
-                </h3>
-                <button
-                  type="button"
-                  disabled={loadingMode !== null}
-                  onClick={handleBuildShootFromOutfit}
-                  className="cursor-pointer rounded-xl px-4 py-2.5 text-sm font-medium transition hover:opacity-90 disabled:opacity-40"
-                  style={{
-                    backgroundColor: theme.accent,
-                    color: theme.accentText,
-                  }}
-                >
-                  {loadingMode === "shoot" ? "Syncing..." : "Lock into shoot"}
-                </button>
+                <div>
+                  <h3 className="text-base font-medium text-[#18181B]">
+                    Flat-Lay Board · {activeOutfit.name}
+                  </h3>
+                  <p className="text-sm text-[#52525B]">
+                    {activeOutfit.stylingMove}
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSaveExample}
+                    className="cursor-pointer rounded-xl border border-[#D6D0C6] bg-white px-3.5 py-2 text-sm font-medium text-[#18181B] hover:bg-[#EFECE6]"
+                  >
+                    Teach taste
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingMode !== null}
+                    onClick={handleBuildShootFromOutfit}
+                    className="cursor-pointer rounded-xl px-4 py-2 text-sm font-medium transition hover:opacity-90 disabled:opacity-40"
+                    style={{
+                      backgroundColor: theme.accent,
+                      color: theme.accentText,
+                    }}
+                  >
+                    {loadingMode === "shoot" ? "Syncing..." : "Lock into shoot"}
+                  </button>
+                </div>
               </div>
 
+              {/* Visual Flat-Lay Arrangement */}
+              <div className="grid gap-3 rounded-2xl border border-black/10 bg-white p-4 sm:grid-cols-3">
+                <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-3.5">
+                  <p className="text-xs text-[#71717A]">Headwear</p>
+                  <p className="mt-1 text-sm font-medium text-[#18181B]">
+                    {activeOutfit.headwear}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-3.5">
+                  <p className="text-xs text-[#71717A]">Eyewear</p>
+                  <p className="mt-1 text-sm font-medium text-[#18181B]">
+                    {activeOutfit.eyewear}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-3.5">
+                  <p className="text-xs text-[#71717A]">Watch &amp; Rings</p>
+                  <p className="mt-1 text-sm font-medium text-[#18181B]">
+                    {activeOutfit.wristHands}
+                  </p>
+                </div>
+
+                <div
+                  className="rounded-xl border p-4 sm:col-span-3"
+                  style={{
+                    backgroundColor: theme.surfaceTint,
+                    borderColor: theme.borderTint,
+                  }}
+                >
+                  <p className="text-xs text-[#52525B]">Base — Top</p>
+                  <p className="mt-1 text-base font-medium text-[#18181B]">
+                    {activeOutfit.baseTop}
+                  </p>
+                </div>
+
+                <div
+                  className="rounded-xl border p-4 sm:col-span-2"
+                  style={{
+                    backgroundColor: theme.surfaceTint,
+                    borderColor: theme.borderTint,
+                  }}
+                >
+                  <p className="text-xs text-[#52525B]">Base — Bottom</p>
+                  <p className="mt-1 text-base font-medium text-[#18181B]">
+                    {activeOutfit.baseBottom}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF9F6] p-4">
+                  <p className="text-xs text-[#71717A]">Footwear</p>
+                  <p className="mt-1 text-base font-medium text-[#18181B]">
+                    {activeOutfit.footwear}
+                  </p>
+                </div>
+              </div>
+
+              {/* Editable Slots */}
               <div className="grid gap-3 sm:grid-cols-2">
                 {(
                   [
-                    ["top", "Top / Layer"],
-                    ["bottom", "Bottom"],
+                    ["baseTop", "Base Top"],
+                    ["baseBottom", "Base Bottom"],
+                    ["headwear", "Headwear"],
+                    ["eyewear", "Eyewear"],
+                    ["wristHands", "Watch & Rings"],
                     ["footwear", "Footwear"],
-                    ["accessories", "Accessories"],
                   ] as const
                 ).map(([key, label]) => (
                   <div key={key}>
@@ -710,28 +849,19 @@ export function ShootPlanner() {
                     <input
                       type="text"
                       value={activeOutfit[key]}
-                      onChange={(e) =>
-                        setActiveOutfit((prev) => ({
-                          ...prev,
-                          [key]: e.target.value,
-                        }))
-                      }
-                      className="mt-1.5 w-full rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#4A5D52] focus:outline-none"
+                      onChange={(e) => updateField(key, e.target.value)}
+                      className="mt-1.5 w-full rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2 text-sm text-[#18181B] focus:border-[#4A5D52] focus:outline-none"
                     />
                   </div>
                 ))}
               </div>
-
-              <p className="text-sm leading-relaxed text-[#52525B]">
-                {activeOutfit.stylingNote}
-              </p>
 
               <form onSubmit={handleRefineOutfit} className="flex gap-2.5">
                 <input
                   type="text"
                   value={refineNote}
                   onChange={(e) => setRefineNote(e.target.value)}
-                  placeholder="Ask for a tweak (e.g. swap loafers for boots)"
+                  placeholder="Refine styling (e.g. drop cap, add tinted frames, half-tuck)"
                   className="flex-1 rounded-xl border border-[#E5E0D8] bg-white px-3.5 py-2.5 text-sm text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#4A5D52] focus:outline-none"
                 />
                 <button
