@@ -34,16 +34,67 @@ const SHEET_SCHEMA = {
   required: ["title", "lighting", "palette", "shots"],
 };
 
-const OUTFIT_SCHEMA = {
+const OUTFIT_CONCEPT_PROPS = {
+  id: { type: "STRING" },
+  name: { type: "STRING" },
+  angleTag: { type: "STRING" },
+  top: { type: "STRING" },
+  bottom: { type: "STRING" },
+  footwear: { type: "STRING" },
+  accessories: { type: "STRING" },
+  stylingNote: { type: "STRING" },
+  palette: {
+    type: "ARRAY",
+    items: {
+      type: "OBJECT",
+      properties: {
+        name: { type: "STRING" },
+        hex: { type: "STRING" },
+      },
+      required: ["name", "hex"],
+    },
+  },
+};
+
+const CONCEPTS_SCHEMA = {
   type: "OBJECT",
   properties: {
-    top: { type: "STRING" },
-    bottom: { type: "STRING" },
-    footwear: { type: "STRING" },
-    accessories: { type: "STRING" },
-    stylingNote: { type: "STRING" },
+    concepts: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: OUTFIT_CONCEPT_PROPS,
+        required: [
+          "id",
+          "name",
+          "angleTag",
+          "top",
+          "bottom",
+          "footwear",
+          "accessories",
+          "stylingNote",
+          "palette",
+        ],
+      },
+    },
   },
-  required: ["top", "bottom", "footwear", "accessories", "stylingNote"],
+  required: ["concepts"],
+};
+
+const REFINE_SCHEMA = {
+  type: "OBJECT",
+  properties: OUTFIT_CONCEPT_PROPS,
+  required: [
+    "id",
+    "name",
+    "angleTag",
+    "top",
+    "bottom",
+    "footwear",
+    "accessories",
+    "stylingNote",
+    "palette",
+  ],
 };
 
 async function callGemini(parts: unknown[], responseSchema: Record<string, unknown>) {
@@ -90,38 +141,71 @@ async function callGemini(parts: unknown[], responseSchema: Record<string, unkno
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { mode, images, shots, brief, outfit } = body;
+    const { mode, images, shots, brief, anchor, outfit, instruction, vibe } = body;
 
-    // MODE 1: Complete missing outfit slots
-    if (mode === "outfit") {
-      const top = outfit?.top?.trim() || "(empty)";
-      const bottom = outfit?.bottom?.trim() || "(empty)";
-      const footwear = outfit?.footwear?.trim() || "(empty)";
-      const accessories = outfit?.accessories?.trim() || "(empty)";
-      const vibe = outfit?.vibe || "Editorial";
+    // MODE 1: Generate 4 distinct outfit concepts around one known anchor piece
+    if (mode === "concepts") {
+      const slot = anchor?.slot || "bottom";
+      const piece = anchor?.piece?.trim();
+      if (!piece) {
+        return NextResponse.json(
+          { error: "Enter the piece you already know you are wearing." },
+          { status: 400 }
+        );
+      }
+
+      const targetVibe = vibe || "Editorial";
 
       const parts = [
         {
           text: `
-You are a sharp menswear stylist. Complete this outfit while keeping any already-filled pieces exactly as written (unless empty).
-Current slots:
-- Top / Layer: ${top}
-- Bottom: ${bottom}
-- Footwear: ${footwear}
-- Accessories: ${accessories}
-- Vibe: ${vibe}
+You are an editorial wardrobe director. The user has ONE locked anchor piece and wants 4 genuinely different outfit directions built around it.
+- Anchor slot: ${slot}
+- Locked piece: "${piece}" (keep this piece intact or closely faithful in every concept)
+- Overall mood: ${targetVibe}
 
-Return concise, wearable pieces for every slot (keep filled slots intact, fill only what's marked "(empty)").
-Also return stylingNote: 1 crisp sentence explaining why the proportions, texture, or color balance work together.
+Return 4 distinct concepts with different silhouettes, textures, or styling registers (e.g., Tailored Evening, Daylight Drape, Street Contrast, Quiet Monochrome).
+Each concept needs: id, name (2-3 words), angleTag (1-2 words), top, bottom, footwear, accessories, stylingNote (1 crisp sentence on proportions), and palette (exactly 4 swatches with 1-word name and hex).
           `.trim(),
         },
       ];
 
-      const result = await callGemini(parts, OUTFIT_SCHEMA);
+      const result = await callGemini(parts, CONCEPTS_SCHEMA);
       return NextResponse.json(result);
     }
 
-    // MODE 2: Generate shoot sheet from 1 outfit photo
+    // MODE 2: Iteratively refine the active outfit based on a natural-language edit note
+    if (mode === "refine") {
+      if (!outfit) {
+        return NextResponse.json({ error: "No active outfit to refine." }, { status: 400 });
+      }
+
+      const note = instruction?.trim() || "Sharpen proportions and color cohesion.";
+
+      const parts = [
+        {
+          text: `
+You are an editorial wardrobe director refining an existing outfit.
+Current outfit:
+- Name: ${outfit.name || "Active Look"}
+- Top: ${outfit.top || ""}
+- Bottom: ${outfit.bottom || ""}
+- Footwear: ${outfit.footwear || ""}
+- Accessories: ${outfit.accessories || ""}
+- Vibe: ${vibe || "Editorial"}
+
+Edit request: "${note}"
+
+Apply the requested adjustment while keeping the rest of the look cohesive. Return id, name, angleTag, top, bottom, footwear, accessories, stylingNote, and exactly 4 palette swatches (name + hex).
+          `.trim(),
+        },
+      ];
+
+      const result = await callGemini(parts, REFINE_SCHEMA);
+      return NextResponse.json(result);
+    }
+
+    // MODE 3: Generate shoot sheet from 1 outfit photo
     if (mode === "generate") {
       if (!images || !Array.isArray(images) || images.length === 0) {
         return NextResponse.json({ error: "No images provided" }, { status: 400 });
@@ -139,7 +223,7 @@ Also return stylingNote: 1 crisp sentence explaining why the proportions, textur
 You are an editorial fashion photographer and creative director.
 Analyze this outfit photo and design a concise, minimal shoot sheet.
 Return:
-- title: 2-4 words capturing the outfit vibe (e.g., "Morning Study")
+- title: 2-4 words capturing the outfit vibe
 - lighting: 1 crisp sentence on the best lighting/exposure for these fabrics and colors.
 - palette: exactly 4 dominant hex colors from the outfit with 1-word names.
 - shots: exactly 6 specific, high-impact shots tailored to this exact outfit's silhouette, fabrics, and accessories.
@@ -151,17 +235,17 @@ Return:
       return NextResponse.json(result);
     }
 
-    // MODE 3: Generate shoot sheet from the structured outfit plan
+    // MODE 4: Generate shoot sheet from the selected/edited outfit
     if (mode === "brief") {
       const outfitSummary = brief?.outfit?.trim();
       if (!outfitSummary) {
         return NextResponse.json(
-          { error: "Add at least one piece to your outfit first." },
+          { error: "Pick or enter an outfit before building the shoot plan." },
           { status: 400 }
         );
       }
 
-      const vibe = brief?.vibe || "Editorial";
+      const targetVibe = brief?.vibe || "Editorial";
       const location = brief?.location || "Open Shade";
       const shotCount = [4, 6, 8].includes(Number(brief?.shotCount))
         ? Number(brief.shotCount)
@@ -171,17 +255,17 @@ Return:
         {
           text: `
 You are an editorial fashion photographer and creative director.
-Design a concise, minimal shoot sheet from this outfit plan:
+Design a concise, minimal shoot sheet from this finalized outfit:
 - Outfit: ${outfitSummary}
-- Vibe: ${vibe}
+- Vibe: ${targetVibe}
 - Location / Light: ${location}
 - Shot Count: ${shotCount}
 
 Return:
-- title: 2-4 words capturing the outfit vibe (e.g., "Stone & Tailored")
+- title: 2-4 words capturing the outfit vibe
 - lighting: 1 crisp sentence on the best lighting/exposure for this location, vibe, and fabric.
 - palette: exactly 4 cohesive hex colors matching the outfit and mood, with 1-word names.
-- shots: exactly ${shotCount} specific, high-impact shots tailored to the exact pieces listed (silhouette, drape, footwear, accessories). Use short ids like "s1", "s2", etc.
+- shots: exactly ${shotCount} specific, high-impact shots tailored to the exact pieces listed. Use short ids like "s1", "s2", etc.
           `.trim(),
         },
       ];
@@ -190,7 +274,7 @@ Return:
       return NextResponse.json(result);
     }
 
-    // MODE 4: Batch-match multiple raw shoot photos against existing shot list
+    // MODE 5: Batch-match multiple raw shoot photos against existing shot list
     if (mode === "match") {
       if (!images || !Array.isArray(images) || images.length === 0) {
         return NextResponse.json({ error: "No images provided" }, { status: 400 });
