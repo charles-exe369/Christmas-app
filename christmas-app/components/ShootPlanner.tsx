@@ -33,6 +33,10 @@ const DEFAULT_SHOTS: ShotItem[] = [
   { id: "n6", label: "Candid Look Away", angle: "Off-center editorial crop", done: false },
 ];
 
+const VIBE_OPTIONS = ["Editorial", "Street", "Night Flash", "Minimal", "Studio"];
+const LOCATION_OPTIONS = ["Outdoor Shade", "Golden Hour", "Night Street", "Indoors"];
+const COUNT_OPTIONS = [4, 6, 8];
+
 export function ShootPlanner() {
   const [title, setTitle] = useState("Black + Red Shoot");
   const [lighting, setLighting] = useState(
@@ -45,13 +49,36 @@ export function ShootPlanner() {
   );
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  // Setup tab state
+  const [setupTab, setSetupTab] = useState<"photo" | "brief">("photo");
+  const [outfitText, setOutfitText] = useState("");
+  const [vibe, setVibe] = useState("Editorial");
+  const [location, setLocation] = useState("Outdoor Shade");
+  const [shotCount, setShotCount] = useState(6);
+
   const outfitInputRef = useRef<HTMLInputElement>(null);
   const batchInputRef = useRef<HTMLInputElement>(null);
 
   const doneCount = shots.filter((s) => s.done).length;
   const progress = Math.round((doneCount / (shots.length || 1)) * 100);
 
-  // 1. Auto-Generate Shoot Sheet from 1 Outfit Photo
+  const applyGeneratedSheet = (data: {
+    title?: string;
+    lighting?: string;
+    palette?: Swatch[];
+    shots?: { id: string; label: string; angle: string }[];
+  }) => {
+    if (data.title) setTitle(data.title);
+    if (data.lighting) setLighting(data.lighting);
+    if (Array.isArray(data.palette) && data.palette.length > 0) {
+      setPalette(data.palette.slice(0, 4));
+    }
+    if (Array.isArray(data.shots) && data.shots.length > 0) {
+      setShots(data.shots.map((s) => ({ ...s, done: false })));
+    }
+  };
+
+  // 1A. Auto-Generate Shoot Sheet from 1 Outfit Photo
   const handleOutfitUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -76,27 +103,54 @@ export function ShootPlanner() {
       }
 
       const data = await res.json();
-
-      if (data.title) setTitle(data.title);
-      if (data.lighting) setLighting(data.lighting);
-      if (Array.isArray(data.palette) && data.palette.length > 0) {
-        setPalette(data.palette.slice(0, 4));
-      }
-      if (Array.isArray(data.shots) && data.shots.length > 0) {
-        setShots(
-          data.shots.map((s: { id: string; label: string; angle: string }) => ({
-            ...s,
-            done: false,
-          }))
-        );
-      }
-
+      applyGeneratedSheet(data);
       setStatusMsg("Shoot sheet generated from outfit.");
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : "Could not analyze outfit.");
     } finally {
       setLoadingMode(null);
       e.target.value = "";
+    }
+  };
+
+  // 1B. Auto-Generate Shoot Sheet from Quick Brief
+  const handleBriefGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!outfitText.trim()) {
+      setStatusMsg("Describe your outfit or pieces first.");
+      return;
+    }
+
+    setLoadingMode("generate");
+    setStatusMsg("Building shot list from brief...");
+
+    try {
+      const res = await fetch("/api/shoot-ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "brief",
+          brief: {
+            outfit: outfitText.trim(),
+            vibe,
+            location,
+            shotCount,
+          },
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      applyGeneratedSheet(data);
+      setStatusMsg("Shoot sheet generated from brief.");
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Could not build shoot sheet.");
+    } finally {
+      setLoadingMode(null);
     }
   };
 
@@ -241,25 +295,143 @@ export function ShootPlanner() {
         </div>
       </section>
 
-      {/* AI Action Buttons */}
-      <div className="mt-4 grid grid-cols-2 gap-2.5">
-        <button
-          type="button"
-          disabled={loadingMode !== null}
-          onClick={() => outfitInputRef.current?.click()}
-          className="cursor-pointer border border-white/20 bg-[#0D0D0D] py-3 font-mono text-[10px] tracking-[0.16em] text-white uppercase transition hover:border-white/40 disabled:opacity-40"
-        >
-          {loadingMode === "generate" ? "Analyzing..." : "1. Setup From Fit"}
-        </button>
-        <button
-          type="button"
-          disabled={loadingMode !== null}
-          onClick={() => batchInputRef.current?.click()}
-          className="cursor-pointer bg-[#DC2626] py-3 font-mono text-[10px] font-semibold tracking-[0.16em] text-white uppercase transition hover:bg-[#B91C1C] disabled:opacity-40"
-        >
-          {loadingMode === "match" ? "Scanning..." : "2. Auto-Tick Photos"}
-        </button>
-      </div>
+      {/* Setup Mode Toggle: Photo vs Brief */}
+      <section className="mt-4 border border-white/10 bg-[#0D0D0D] p-3">
+        <div className="grid grid-cols-2 gap-1 bg-[#070707] p-1">
+          <button
+            type="button"
+            onClick={() => setSetupTab("photo")}
+            className={`cursor-pointer py-2 font-mono text-[10px] tracking-[0.16em] uppercase transition ${
+              setupTab === "photo"
+                ? "bg-white/10 text-white"
+                : "text-neutral-500 hover:text-neutral-300"
+            }`}
+          >
+            From Photo
+          </button>
+          <button
+            type="button"
+            onClick={() => setSetupTab("brief")}
+            className={`cursor-pointer py-2 font-mono text-[10px] tracking-[0.16em] uppercase transition ${
+              setupTab === "brief"
+                ? "bg-white/10 text-white"
+                : "text-neutral-500 hover:text-neutral-300"
+            }`}
+          >
+            From Brief
+          </button>
+        </div>
+
+        {setupTab === "photo" ? (
+          <button
+            type="button"
+            disabled={loadingMode !== null}
+            onClick={() => outfitInputRef.current?.click()}
+            className="mt-3 w-full cursor-pointer border border-white/20 bg-[#070707] py-3 font-mono text-[10px] tracking-[0.16em] text-white uppercase transition hover:border-white/40 disabled:opacity-40"
+          >
+            {loadingMode === "generate" ? "Analyzing..." : "1. Upload Fit Photo"}
+          </button>
+        ) : (
+          <form onSubmit={handleBriefGenerate} className="mt-3 space-y-3">
+            <div>
+              <label className="mb-1 block font-mono text-[9px] tracking-[0.16em] text-neutral-500 uppercase">
+                Outfit / Pieces
+              </label>
+              <input
+                type="text"
+                value={outfitText}
+                onChange={(e) => setOutfitText(e.target.value)}
+                placeholder="e.g. Black Senator set, loafers, silver Casio"
+                className="w-full border border-white/15 bg-[#070707] px-3 py-2 text-xs text-white placeholder-neutral-600 focus:border-[#DC2626] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <span className="mb-1.5 block font-mono text-[9px] tracking-[0.16em] text-neutral-500 uppercase">
+                Vibe
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {VIBE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => setVibe(opt)}
+                    className={`cursor-pointer border px-2.5 py-1 font-mono text-[9px] tracking-wider uppercase transition ${
+                      vibe === opt
+                        ? "border-[#DC2626] bg-[#DC2626]/20 text-white"
+                        : "border-white/10 bg-[#070707] text-neutral-400 hover:border-white/25"
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="mb-1.5 block font-mono text-[9px] tracking-[0.16em] text-neutral-500 uppercase">
+                Location / Light
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {LOCATION_OPTIONS.map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => setLocation(opt)}
+                    className={`cursor-pointer border px-2.5 py-1 font-mono text-[9px] tracking-wider uppercase transition ${
+                      location === opt
+                        ? "border-[#DC2626] bg-[#DC2626]/20 text-white"
+                        : "border-white/10 bg-[#070707] text-neutral-400 hover:border-white/25"
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[9px] tracking-[0.16em] text-neutral-500 uppercase">
+                Shots
+              </span>
+              <div className="flex gap-1.5">
+                {COUNT_OPTIONS.map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    onClick={() => setShotCount(count)}
+                    className={`h-7 w-9 cursor-pointer border font-mono text-[10px] transition ${
+                      shotCount === count
+                        ? "border-[#DC2626] bg-[#DC2626]/20 text-white"
+                        : "border-white/10 bg-[#070707] text-neutral-400 hover:border-white/25"
+                    }`}
+                  >
+                    {count}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loadingMode !== null}
+              className="w-full cursor-pointer border border-white/20 bg-[#070707] py-3 font-mono text-[10px] tracking-[0.16em] text-white uppercase transition hover:border-white/40 disabled:opacity-40"
+            >
+              {loadingMode === "generate" ? "Generating..." : "1. Build Shoot Sheet"}
+            </button>
+          </form>
+        )}
+      </section>
+
+      {/* Post-Shoot Auto-Tick Action */}
+      <button
+        type="button"
+        disabled={loadingMode !== null}
+        onClick={() => batchInputRef.current?.click()}
+        className="mt-2.5 w-full cursor-pointer bg-[#DC2626] py-3 font-mono text-[10px] font-semibold tracking-[0.16em] text-white uppercase transition hover:bg-[#B91C1C] disabled:opacity-40"
+      >
+        {loadingMode === "match" ? "Scanning..." : "2. Auto-Tick Photos"}
+      </button>
 
       {/* Live Status / Error Line */}
       {statusMsg && (

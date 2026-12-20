@@ -2,6 +2,38 @@ import { NextResponse } from "next/server";
 
 const MODEL = "gemini-3.5-flash-lite";
 
+const SHEET_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    title: { type: "STRING" },
+    lighting: { type: "STRING" },
+    palette: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          name: { type: "STRING" },
+          hex: { type: "STRING" },
+        },
+        required: ["name", "hex"],
+      },
+    },
+    shots: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          id: { type: "STRING" },
+          label: { type: "STRING" },
+          angle: { type: "STRING" },
+        },
+        required: ["id", "label", "angle"],
+      },
+    },
+  },
+  required: ["title", "lighting", "palette", "shots"],
+};
+
 async function callGemini(parts: unknown[], responseSchema: Record<string, unknown>) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
 
@@ -46,17 +78,14 @@ async function callGemini(parts: unknown[], responseSchema: Record<string, unkno
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { mode, images, shots } = body;
+    const { mode, images, shots, brief } = body;
 
-    if (!images || !Array.isArray(images) || images.length === 0) {
-      return NextResponse.json(
-        { error: "No images provided" },
-        { status: 400 }
-      );
-    }
-
-    // MODE 1: Generate custom palette, lighting note & shot list from 1 outfit photo
+    // MODE 1: Generate shoot sheet from 1 outfit photo
     if (mode === "generate") {
+      if (!images || !Array.isArray(images) || images.length === 0) {
+        return NextResponse.json({ error: "No images provided" }, { status: 400 });
+      }
+
       const parts = [
         {
           inlineData: {
@@ -77,45 +106,56 @@ Return:
         },
       ];
 
-      const schema = {
-        type: "OBJECT",
-        properties: {
-          title: { type: "STRING" },
-          lighting: { type: "STRING" },
-          palette: {
-            type: "ARRAY",
-            items: {
-              type: "OBJECT",
-              properties: {
-                name: { type: "STRING" },
-                hex: { type: "STRING" },
-              },
-              required: ["name", "hex"],
-            },
-          },
-          shots: {
-            type: "ARRAY",
-            items: {
-              type: "OBJECT",
-              properties: {
-                id: { type: "STRING" },
-                label: { type: "STRING" },
-                angle: { type: "STRING" },
-              },
-              required: ["id", "label", "angle"],
-            },
-          },
-        },
-        required: ["title", "lighting", "palette", "shots"],
-      };
-
-      const result = await callGemini(parts, schema);
+      const result = await callGemini(parts, SHEET_SCHEMA);
       return NextResponse.json(result);
     }
 
-    // MODE 2: Batch-match multiple raw shoot photos against existing shot list
+    // MODE 2: Generate shoot sheet from a quick text/chip brief (no photo required)
+    if (mode === "brief") {
+      const outfit = brief?.outfit?.trim();
+      if (!outfit) {
+        return NextResponse.json(
+          { error: "Describe the outfit or pieces first." },
+          { status: 400 }
+        );
+      }
+
+      const vibe = brief?.vibe || "Editorial";
+      const location = brief?.location || "Outdoor Shade";
+      const shotCount = [4, 6, 8].includes(Number(brief?.shotCount))
+        ? Number(brief.shotCount)
+        : 6;
+
+      const parts = [
+        {
+          text: `
+You are an editorial fashion photographer and creative director.
+Design a concise, minimal shoot sheet from this brief:
+- Outfit / Pieces: ${outfit}
+- Vibe: ${vibe}
+- Location / Light: ${location}
+- Shot Count: ${shotCount}
+
+Return:
+- title: 2-4 words capturing the outfit vibe (e.g., "Crimson & Obsidian")
+- lighting: 1 crisp sentence on the best lighting/exposure for this location, vibe, and fabric.
+- palette: exactly 4 cohesive hex colors matching the outfit and mood, with 1-word names.
+- shots: exactly ${shotCount} specific, high-impact shots tailored to the outfit, vibe, and location. Use short ids like "s1", "s2", etc.
+          `.trim(),
+        },
+      ];
+
+      const result = await callGemini(parts, SHEET_SCHEMA);
+      return NextResponse.json(result);
+    }
+
+    // MODE 3: Batch-match multiple raw shoot photos against existing shot list
     if (mode === "match") {
-      const shotSummary = shots
+      if (!images || !Array.isArray(images) || images.length === 0) {
+        return NextResponse.json({ error: "No images provided" }, { status: 400 });
+      }
+
+      const shotSummary = (shots || [])
         .map(
           (s: { id: string; label: string; angle: string }) =>
             `- ID: "${s.id}" | Label: "${s.label}" | Angle: "${s.angle}"`
